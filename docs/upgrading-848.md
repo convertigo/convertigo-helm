@@ -37,8 +37,9 @@ phrase stay unchanged. Fresh passwords are generated/provided; a custom phrase s
 
 ## Request body size of the ingress
 
-The default `nginx.ingress.kubernetes.io/proxy-body-size` goes from 500m to 1025m, above the 1 GiB of the
-administration uploads (project bundles) and their multipart envelope. A value set in your own values is kept.
+The default `nginx.ingress.kubernetes.io/proxy-body-size` goes from 500m to 1025m: 1 GiB of administration uploads
+(project archives and bundles) plus their multipart envelope. Convertigo does not limit these uploads by default, so
+this value is their limit. A value set in your own values is kept.
 Frontends in front of the ingress keep their own limits. With NGINX Gateway Fabric, request bodies stay limited
 to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of the chart.
 

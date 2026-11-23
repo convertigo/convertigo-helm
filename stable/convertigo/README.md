@@ -566,8 +566,8 @@ When the session mode resolves to `redis` (explicitly or via `auto`), sticky-ses
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 ```
 
-`proxy-body-size` stays above the 1 GiB accepted by the administration console for project archives and bundles,
-plus 1 MiB of multipart envelope. The read and send timeouts let a long administration operation or a long sequence
+`proxy-body-size` is the size limit of the administration uploads (project archives and bundles), which Convertigo
+does not limit by default: 1 GiB of archives plus 1 MiB of multipart envelope. The read and send timeouts let a long administration operation or a long sequence
 answer. Every frontend in front of the ingress (load balancer, WAF, CDN, corporate reverse proxy) has its own size and
 time limits: see [Large files and timeouts](https://doc.convertigo.com/documentation/latest/operating-guide/large-files-and-timeouts/).
 

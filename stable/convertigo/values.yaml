@@ -149,8 +149,8 @@ ingress:
     nginx.ingress.kubernetes.io/session-cookie-secure: "false"
     nginx.ingress.kubernetes.io/session-cookie-path: "/convertigo"
     nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
-    # Largest request body: above the 1 GiB of the Convertigo administration uploads (project archives and bundles)
-    # and their multipart envelope. Keep it above the engine limit when you change either.
+    # Largest request body, and size limit of the Convertigo administration uploads (project archives and bundles),
+    # which Convertigo does not limit by default: 1 GiB of archives plus 1 MiB of multipart envelope.
     nginx.ingress.kubernetes.io/proxy-body-size: 1025m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
@@ -194,7 +194,7 @@ gateway:
   # proxy timeouts, whatever the route timeouts. Needs the NGF policy CRDs: enable it only with this controller.
   nginxGatewayFabric:
     enabled: false
-    # Largest request body: above the 1 GiB of the Convertigo administration uploads and their multipart envelope.
+    # Largest request body, as the Ingress: 1 GiB of administration uploads plus 1 MiB of multipart envelope.
     maxBodySize: 1025m
     # Longest pause between two reads of a request body.
     bodyTimeout: 300s

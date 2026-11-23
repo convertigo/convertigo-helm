@@ -149,7 +149,9 @@ ingress:
     nginx.ingress.kubernetes.io/session-cookie-secure: "false"
     nginx.ingress.kubernetes.io/session-cookie-path: "/convertigo"
     nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: 500m
+    # Largest request body: above the 1 GiB of the Convertigo administration uploads (project archives and bundles)
+    # and their multipart envelope. Keep it above the engine limit when you change either.
+    nginx.ingress.kubernetes.io/proxy-body-size: 1025m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 
@@ -179,13 +181,27 @@ gateway:
   hostnames: []
   # When false, / is not redirected to rootRedirect.
   rootRedirectEnabled: true
-  # Timeouts of the Convertigo and Baserow routes, as the Ingress proxy timeouts.
+  # Timeouts of the Convertigo and Baserow routes, as the Ingress proxy timeouts. Some controllers ignore them,
+  # NGINX Gateway Fabric among them: see nginxGatewayFabric.
   timeouts:
     request: 3600s
     backendRequest: 3600s
   # Several Convertigo replicas with Tomcat sessions need sticky sessions, for example
   # {type: Cookie, sessionName: route} (Gateway API experimental channel). Redis sessions do not.
   sessionPersistence: {}
+  # NGINX Gateway Fabric 2.6 or later: ClientSettingsPolicy and ProxySettingsPolicy (gateway.nginx.org/v1alpha1)
+  # attached to the route of the chart. Without them, NGF accepts request bodies up to 1m and keeps the 60s NGINX
+  # proxy timeouts, whatever the route timeouts. Needs the NGF policy CRDs: enable it only with this controller.
+  nginxGatewayFabric:
+    enabled: false
+    # Largest request body: above the 1 GiB of the Convertigo administration uploads and their multipart envelope.
+    maxBodySize: 1025m
+    # Longest pause between two reads of a request body.
+    bodyTimeout: 300s
+    # Towards Convertigo and Baserow: connection, then longest pause between two reads or two writes.
+    connectTimeout: 5s
+    readTimeout: 3600s
+    sendTimeout: 3600s
 
 # ====== TLS certificate ======================================================================================
 tls:

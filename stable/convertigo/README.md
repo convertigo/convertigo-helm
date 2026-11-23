@@ -78,6 +78,7 @@ Find below the values.yaml customization options :
 | gateway.enabled                   | false                  | Expose Convertigo through the Gateway API (HTTPRoute) instead of the ingress; requires `ingress.enabled=false`. See [Gateway API](#gateway-api). |
 | gateway.parentRefs                | []                     | Existing Gateway the routes attach to (name, namespace, sectionName). |
 | gateway.gatewayClassName          | empty                  | When set, the chart creates its own Gateway with HTTP and HTTPS listeners for this GatewayClass. |
+| gateway.nginxGatewayFabric.enabled | false                 | NGINX Gateway Fabric 2.6+ only: ClientSettingsPolicy and ProxySettingsPolicy for the route (body size `maxBodySize` 1025m, `bodyTimeout` 300s, `connectTimeout` 5s, `readTimeout` and `sendTimeout` 3600s). See [Gateway API](#gateway-api). |
 | tls.secretName                    | convertigo-tls         | TLS Secret of the ingress and of the Gateway created by the chart. |
 | tls.selfSigned                    | auto                   | Self-signed certificate generated in `tls.secretName` and kept across upgrades: `auto` for the Gateway created by the chart, `true` also for the ingress, `false` never. Never with a cert-manager issuer annotation or over your own Secret. |
 | resources                         | {}                     | Convertigo resources restriction. |
@@ -560,10 +561,15 @@ When the session mode resolves to `redis` (explicitly or via `auto`), sticky-ses
     nginx.ingress.kubernetes.io/session-cookie-secure: "false"
     nginx.ingress.kubernetes.io/session-cookie-path: "/convertigo"
     nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: 500m
+    nginx.ingress.kubernetes.io/proxy-body-size: 1025m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 ```
+
+`proxy-body-size` stays above the 1 GiB accepted by the administration console for project archives and bundles,
+plus 1 MiB of multipart envelope. The read and send timeouts let a long administration operation or a long sequence
+answer. Every frontend in front of the ingress (load balancer, WAF, CDN, corporate reverse proxy) has its own size and
+time limits: see [Large files and timeouts](https://doc.convertigo.com/documentation/latest/operating-guide/large-files-and-timeouts/).
 
 ## Production deployment
 
@@ -633,6 +639,11 @@ The routes serve `publicAddr`, or `gateway.hostnames`; with `publicAddr: localho
 host name, and `publicUrl` must then give the browser origin, for example `https://localhost:8443` through
 `kubectl port-forward` to the Gateway service. `gateway.infrastructure` sets the labels and annotations of the load
 balancer created for the Gateway, and `gateway.timeouts` the route timeouts (1 hour, as the ingress).
+
+Request body size and timeouts depend on the controller. NGINX Gateway Fabric ignores the route timeouts and limits
+request bodies to 1m: with this controller (2.6 or later), set `gateway.nginxGatewayFabric.enabled=true` so that the
+chart attaches a ClientSettingsPolicy (1025m bodies, 300s between two reads of a body) and a ProxySettingsPolicy
+(5s to connect, 3600s between two reads or two writes) to its route. Do not enable it without the NGF policy CRDs.
 
 Several Convertigo replicas with Tomcat sessions need sticky sessions: set `gateway.sessionPersistence` (for example
 `{type: Cookie, sessionName: route}`, Gateway API experimental channel) or use Redis sessions.

@@ -35,6 +35,13 @@ an archive for a new workspace; it does not replace an existing C8oForms project
 Review any application upgrade separately. Existing Secrets, passwords, symbols and effective crypto
 phrase stay unchanged. Fresh passwords are generated/provided; a custom phrase stays explicit opt-in.
 
+## Request body size of the ingress
+
+The default `nginx.ingress.kubernetes.io/proxy-body-size` goes from 500m to 1025m, above the 1 GiB of the
+administration uploads (project bundles) and their multipart envelope. A value set in your own values is kept.
+Frontends in front of the ingress keep their own limits. With NGINX Gateway Fabric, request bodies stay limited
+to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of the chart.
+
 ## AwsMetering installed on the wrong provider
 
 `awsMarketplace.enabled=false` prevents future installation. It does **not** unload or delete an

@@ -42,10 +42,17 @@ def kinds(ds, kind):
     return {d['metadata']['name']: d for d in ds if d['kind'] == kind}
 
 
+BODY_SIZE = 'nginx.ingress.kubernetes.io/proxy-body-size'
+
+
 def normalized(*args, **kwargs):
     # What these options touch: the Ingress objects, and no Gateway API object or generated TLS Secret by default.
-    # The other objects are covered by their own tests (rollout strategy, CouchDB, credentials...).
+    # The other objects are covered by their own tests (rollout strategy, CouchDB, credentials...). The default body
+    # size of the Ingress changed afterwards (500m to 1025m): it is checked in 8.
     ds = docs(*args, **kwargs)
+    for d in ds:
+        if d['kind'] == 'Ingress':
+            d['metadata'].get('annotations', {}).pop(BODY_SIZE, None)
     return ([d for d in ds if d['kind'] in ('Ingress', 'Gateway', 'HTTPRoute')]
             + [d['metadata']['name'] for d in ds if d['kind'] == 'Secret' and d.get('type') == 'kubernetes.io/tls'])
 
@@ -154,7 +161,24 @@ assert 'tls.selfSigned must be' in fails(*CREATED, '--set', 'tls.selfSigned=yes'
 print('PASS invalid combinations refused', flush=True)
 
 
-# 8. Stability: an existing Secret of this release is reused as is; one created outside the release is left alone.
+# 8. Large uploads: the Ingress accepts the 1 GiB administration uploads and their envelope, an explicit size is kept;
+#    NGINX Gateway Fabric policies only on request, attached to the route of the chart.
+assert kinds(default, 'Ingress')[NAME + '-convertigo']['metadata']['annotations'][BODY_SIZE] == '1025m'
+lowered = docs('--set', 'ingress.annotations.nginx\\.ingress\\.kubernetes\\.io/proxy-body-size=200m')
+assert kinds(lowered, 'Ingress')[NAME + '-convertigo']['metadata']['annotations'][BODY_SIZE] == '200m'
+assert not kinds(created, 'ClientSettingsPolicy') and not kinds(created, 'ProxySettingsPolicy')
+assert not kinds(docs('--set', 'gateway.nginxGatewayFabric.enabled=true'), 'ClientSettingsPolicy')
+ngf = docs(*CREATED, '--set', 'gateway.nginxGatewayFabric.enabled=true', '--set', 'gateway.nginxGatewayFabric.readTimeout=7200s')
+target = {'group': 'gateway.networking.k8s.io', 'kind': 'HTTPRoute', 'name': NAME + '-convertigo'}
+client = kinds(ngf, 'ClientSettingsPolicy')[NAME + '-convertigo']
+assert client['apiVersion'] == 'gateway.nginx.org/v1alpha1' and client['spec'] == {'targetRef': target, 'body': {'maxSize': '1025m', 'timeout': '300s'}}
+proxy = kinds(ngf, 'ProxySettingsPolicy')[NAME + '-convertigo']
+assert proxy['spec'] == {'targetRefs': [target], 'timeout': {'connect': '5s', 'read': '7200s', 'send': '3600s'}}
+legacy = docs(*CREATED, '--set', 'gateway.nginxGatewayFabric=null')
+assert not kinds(legacy, 'ClientSettingsPolicy') and not kinds(legacy, 'ProxySettingsPolicy')
+print('PASS large uploads: Ingress body size, NGINX Gateway Fabric policies on request', flush=True)
+
+# 9. Stability: an existing Secret of this release is reused as is; one created outside the release is left alone.
 class API(BaseHTTPRequestHandler):
     objects = {}
     writes = 0

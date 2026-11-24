@@ -248,6 +248,12 @@ extraVolumeMounts: []
 extraInitContainers: []
 extraContainers: []
 
+# ====== Logs =================================================================================================
+logs:
+  # Format of the engine logs on the pod standard output: text (the lines of engine.log) or json (one JSON
+  # object per line, Convertigo 8.4.8+). engine.log and the Logs view of the administration console stay in text.
+  stdoutFormat: text
+
 # ====== Session store (sticky or stateless) ================================================================
 sessionStore:
   # auto: use redis if redis.enabled=true, otherwise tomcat.

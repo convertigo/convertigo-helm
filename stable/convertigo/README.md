@@ -34,6 +34,7 @@ Find below the values.yaml customization options :
 | image.pullPolicy                  | IfNotPresent           | Image pull policy. The hotfix and develop branches of this repository use `convertigo/convertigo-ci` with the tag of the branch and `Always`; published charts use the official image. |
 | image.jxmx                        | 1024                   | The Java memory size in MB for a worker pod. 1024 MB is recommended. Increase this value to handle more users per worker, but it will use more memory resources from the cluster. |
 | additionalJavaOpts                | []                     | Extra lines appended to `JAVA_OPTS`, allowing custom JVM flags or overrides for bundled properties. |
+| logs.stdoutFormat                 | text                   | Format of the engine logs on the pod standard output: `text` (the lines of `engine.log`) or `json` (one JSON object per line, Convertigo 8.4.8+). See [Logs, cache, and shared workspace](#logs-cache-and-shared-workspace). |
 | extraVolumes                      | []                     | Extra volumes mounted on the Convertigo pod, for example Redis TLS secrets. |
 | extraVolumeMounts                 | []                     | Extra volume mounts for the Convertigo container. |
 | extraContainers / extraInitContainers | []                 | Additional containers of the Convertigo pod, for example a Vault agent writing secrets to a shared volume. |
@@ -518,6 +519,8 @@ The chart keeps logs and file cache on pod-local storage by injecting:
 This avoids log/cache collisions between replicas and avoids accumulating stale per-instance log or cache directories on the shared workspace volume.
 
 The chart also sets `LOG_STDOUT=true` and `LOG_FILE=true`: the engine logs reach the pod standard output, where the cluster log pipeline (Fluent Bit, Fluentd, Filebeat...) can collect them, and stay available in the **Logs** view of the administration console. The log line format, the multi-line rule (`^!` starts a record) and a Fluent Bit example are documented in the [Centralize the logs](https://doc.convertigo.com/documentation/latest/operating-guide/production-deployment-recommendations/#centralize-the-logs) section of the Operating Guide.
+
+With Convertigo 8.4.8+, `logs.stdoutFormat: json` sets `LOG_STDOUT_FORMAT=json`: each line of the standard output becomes one JSON object, with `time`, `level`, `logger`, `thread`, `message`, the whole stack trace in `exception`, the contextual parameters (`project`, `sequence`, `transaction`, `user`, `clientip`, `uid`...) as fields and `duration_ms` on the statistics line of each request. A collector then indexes the fields without a multi-line rule or a custom parser. `engine.log` and the **Logs** view keep the text format. The lines written before the logs are configured at startup and the Tomcat lines stay in text. The default `text` renders the same Deployment as before; `python3 tests/log-stdout-format.py` checks this rendering.
 
 Notes on probes:
 - The default readiness probe is an exec probe on the supervision endpoint: the pod is ready when it reports `convertigo.started=OK` and reports neither `convertigo.projects=KO` (the projects of its workspace are still being loaded at startup) nor `convertigo.session.store=KO` (Convertigo 8.4.7+; older images do not report these lines and only `convertigo.started` is checked).

@@ -43,6 +43,14 @@ this value is their limit. A value set in your own values is kept.
 Frontends in front of the ingress keep their own limits. With NGINX Gateway Fabric, request bodies stay limited
 to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of the chart.
 
+## JSON logs on the standard output
+
+`logs.stdoutFormat` (default `text`) leaves the rendered Deployment unchanged. Set it to `json` to add
+`LOG_STDOUT_FORMAT=json` to the Convertigo container: with an 8.4.8 image, the standard output then carries one
+JSON object per line, while `engine.log` and the **Logs** view of the administration console stay in text. Update
+the parser of your log collector at the same time: the `^!` multi-line rule of the text format no longer applies.
+Older images ignore the variable and keep the text format. Any other value fails the rendering.
+
 ## AwsMetering installed on the wrong provider
 
 `awsMarketplace.enabled=false` prevents future installation. It does **not** unload or delete an

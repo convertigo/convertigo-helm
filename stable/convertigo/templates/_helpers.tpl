@@ -620,12 +620,12 @@ JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary 
 - name: LOG_STDOUT
   value: "true"
 {{- $stdoutFormat := (.Values.logs | default dict).stdoutFormat | default "text" | toString | lower }}
-{{- if not (has $stdoutFormat (list "text" "json")) }}
-{{- fail "logs.stdoutFormat must be text or json" }}
+{{- if not (has $stdoutFormat (list "text" "json" "json-ecs")) }}
+{{- fail "logs.stdoutFormat must be text, json or json-ecs" }}
 {{- end }}
-{{- if eq $stdoutFormat "json" }}
+{{- if ne $stdoutFormat "text" }}
 - name: LOG_STDOUT_FORMAT
-  value: json
+  value: {{ $stdoutFormat }}
 {{- end }}
 - name: LOG_FILE
   value: "true"

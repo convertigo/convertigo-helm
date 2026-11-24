@@ -20,6 +20,8 @@ for same in (('--set', 'logs.stdoutFormat=text'), ('--set', 'logs.stdoutFormat=T
 json = render('--set', 'logs.stdoutFormat=json').stdout
 assert '- name: LOG_STDOUT\n              value: "true"\n            - name: LOG_STDOUT_FORMAT\n              value: json\n' in json
 assert json.replace('            - name: LOG_STDOUT_FORMAT\n              value: json\n', '') == default.stdout
+ecs = render('--set', 'logs.stdoutFormat=JSON-ECS').stdout
+assert ecs.replace('            - name: LOG_STDOUT_FORMAT\n              value: json-ecs\n', '') == default.stdout
 invalid = render('--set', 'logs.stdoutFormat=xml')
-assert invalid.returncode != 0 and 'logs.stdoutFormat must be text or json' in invalid.stderr
-print('PASS logs.stdoutFormat: text default unchanged, json adds LOG_STDOUT_FORMAT, other values rejected', flush=True)
+assert invalid.returncode != 0 and 'logs.stdoutFormat must be text, json or json-ecs' in invalid.stderr
+print('PASS logs.stdoutFormat: text default unchanged, json and json-ecs add LOG_STDOUT_FORMAT, other values rejected', flush=True)

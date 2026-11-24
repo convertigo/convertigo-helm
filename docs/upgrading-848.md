@@ -45,9 +45,10 @@ to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of t
 
 ## JSON logs on the standard output
 
-`logs.stdoutFormat` (default `text`) leaves the rendered Deployment unchanged. Set it to `json` to add
-`LOG_STDOUT_FORMAT=json` to the Convertigo container: with an 8.4.8 image, the standard output then carries one
-JSON object per line, while `engine.log` and the **Logs** view of the administration console stay in text. Update
+`logs.stdoutFormat` (default `text`) leaves the rendered Deployment unchanged. Set it to `json` or `json-ecs` to add
+`LOG_STDOUT_FORMAT` with this value to the Convertigo container: with an 8.4.8 image, the standard output then carries
+one JSON object per line, with Convertigo field names (`json`) or Elastic Common Schema ones (`json-ecs`), while
+`engine.log` and the **Logs** view of the administration console stay in text. Update
 the parser of your log collector at the same time: the `^!` multi-line rule of the text format no longer applies.
 Older images ignore the variable and keep the text format. Any other value fails the rendering.
 

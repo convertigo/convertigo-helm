@@ -25,6 +25,7 @@ image:
 # ====== Convertigo NoCode Studio ==============
 nocodestudio:
     enable: true
+    # Latest stable public C8oForms 2.1.x release with a standalone bundle.
     version: "2.1.23"
     # Optional complete HTTPS URL of a compatible standalone tar bundle. Empty keeps public GitHub.
     # Private test URLs belong only in uncommitted overrides, never public chart defaults.

@@ -70,9 +70,13 @@ spec:
             items:
               - key: {{ default "password" (.Values.admin | default dict).passwordKey }}
                 path: password
+        {{- end }}
+        {{- if or $fresh .Values.nocodestudio.enable }}
         - name: credential-bootstrap
           configMap:
             name: {{ include "convertigo.fullname" . }}-credential-bootstrap
+        {{- end }}
+        {{- if $fresh }}
         - name: installation-credentials
           projected:
             defaultMode: 0444
@@ -222,6 +226,8 @@ spec:
             - name: installation-credentials
               mountPath: /run/convertigo-installation
               readOnly: true
+            {{- end }}
+            {{- if or $fresh .Values.nocodestudio.enable }}
             - name: credential-bootstrap
               mountPath: /bootstrap
               readOnly: true

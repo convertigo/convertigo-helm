@@ -208,6 +208,9 @@ data:
     unset ADMIN_HASH
     initialize_credentials symbols
     fi
+    # Provision one key per workspace, including retained No Code installations and URL overrides.
+    # Keep the check and atomic write inside the shared installation lock.
+    if [[ "$NOCODESTUDIO_ENABLED" == true ]]; then initialize_credentials baserow-bridge; fi
     # Always repair legacy/interrupted root-owned files, even when projects already exist.
     if [[ $(id -u) == 0 ]]; then
       find "$PROJECTS_DIR" "$CONFIG_DIR" -xdev \( ! -uid "$OWNER_UID" -o ! -gid "$OWNER_GID" \) -exec chown -h "$OWNER_UID:$OWNER_GID" {} +

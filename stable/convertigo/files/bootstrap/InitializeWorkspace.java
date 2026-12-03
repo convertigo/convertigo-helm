@@ -3,12 +3,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.*;
 import com.twinsoft.convertigo.engine.util.Crypto2;
 import net.bytebuddy.jar.asm.*;
 
 /** Apply installation configuration from mounted files before the engine starts. */
 class InitializeWorkspace {
+    static final String BASEROW_BRIDGE_KEY = "BaserowIntegration.bridge.key.secret";
     static Path workspace, configuration, credentials, statePath;
     static Properties engine, state;
     static String env(String key, String fallback) {
@@ -17,7 +19,7 @@ class InitializeWorkspace {
     }
     static Properties load(Path path) throws IOException {
         Properties p = new Properties();
-        if (Files.exists(path)) try (InputStream in = Files.newInputStream(path)) { p.load(in); }
+        if (Files.exists(path)) try (Reader in = Files.newBufferedReader(path, StandardCharsets.UTF_8)) { p.load(in); }
         return p;
     }
     static void store(Path path, Properties p) throws IOException {
@@ -174,15 +176,34 @@ class InitializeWorkspace {
         symbols.setProperty("C8OBilling.password.secret", billing);
         store(path, symbols);
     }
+    static void baserowBridge() throws Exception {
+        Path path = configuration.resolve("global_symbols.properties");
+        Properties symbols = load(path);
+        if (symbols.containsKey(BASEROW_BRIDGE_KEY)) return;
+
+        Properties workspaceEngine = load(configuration.resolve("engine.properties"));
+        String phrase = workspaceEngine.getProperty("crypto.passphrase");
+        if (phrase == null) phrase = engineDefaultPassphrase();
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        String cipher = Crypto2.encodeToHexString(phrase, Base64.getEncoder().encodeToString(random));
+        if (cipher == null) throw new IOException("Bridge symbol initialization failed");
+        symbols.setProperty(BASEROW_BRIDGE_KEY, cipher);
+        store(path, symbols);
+    }
     public static void main(String[] args) {
         try {
             workspace = Path.of(env("WORKSPACE", "/workspace"));
             configuration = workspace.resolve("configuration");
+            if (args.length != 1) throw new IOException("Missing initialization action");
+            if (args[0].equals("baserow-bridge")) {
+                baserowBridge();
+                return;
+            }
             credentials = Path.of(env("INSTALLATION_CREDENTIALS_DIR", "/run/convertigo-installation"));
             statePath = configuration.resolve(".chart-crypto-state");
             engine = load(configuration.resolve("engine.properties"));
             state = load(statePath);
-            if (args.length != 1) throw new IOException("Missing initialization action");
             if (args[0].equals("prepare")) prepare();
             else if (args[0].equals("symbols")) symbols();
             else throw new IOException("Unknown initialization action");

@@ -94,9 +94,11 @@ with tempfile.TemporaryDirectory(prefix='rollout-strategy-') as tmp:
         for d in [new['cdb'], old['cdb']]:  # Covered by tests/couchdb-shutdown.py.
             for key in ['command', 'env']:
                 d['spec']['template']['spec']['containers'][0].pop(key, None)
-        # The interrupted-staging cleanup intentionally changes the installer checksum;
-        # its behavior is covered by startup-installation.py, not this rollout comparison.
+        # Startup and credential bootstrap behavior is covered by its dedicated tests.
         for d in [new['convertigo'], old['convertigo']]:
             d['spec']['template']['metadata']['annotations'].pop('checksum/workspace-installer', None)
+        # Convertigo and Baserow reference the same bootstrap ConfigMap.
+        for d in [new['convertigo'], old['convertigo'], new['br'], old['br']]:
+            d['spec']['template']['metadata']['annotations'].pop('checksum/credential-bootstrap', None)
         assert new == old, case
 print('PASS rest of the Deployments unchanged', flush=True)

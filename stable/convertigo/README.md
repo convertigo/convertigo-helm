@@ -872,9 +872,9 @@ Historical values and Secret references remain accepted; no automatic credential
 Fresh workspace Context logging defaults to WARN. Project/motor logging improvements and any
 passphrase rotation are separate changes; the chart does not migrate existing encrypted data.
 
-Routine upgrades never generate or rotate credentials or change crypto.passphrase. Legacy component
-environments are preserved through lookup; encrypted workspace files are untouched. Productions
-will be reviewed individually rather than requiring an adoption step before a normal upgrade.
+Routine upgrades retain account credentials and crypto.passphrase. Legacy component environments
+are preserved through lookup. Production installations can be reviewed individually without a
+mandatory adoption step before a normal upgrade.
 See `tests/upgrade-credentials.py` for offline server-dry-run regression cases using synthetic data.
 
 ## Preparing an 8.4.8 upgrade
@@ -884,9 +884,20 @@ of a previously installed AwsMetering project and preservation of existing datab
 Changing nocodestudio.version selects the archive for a new workspace; it does not replace an
 existing C8oForms project or its local adaptations automatically.
 
-The current public default is C8oForms 2.1.23 from GitHub. `nocodestudio.archiveUrl` (default empty)
-can override the complete standalone-bundle URL for a private test build; it does not change the
-required tar layout. Keep private sources only in uncommitted overrides outside the repository.
+The default is the [public C8oForms 2.1.23 release](https://github.com/convertigo/C8oForms/releases/tag/2.1.23).
+To select another public release for a new workspace, set `nocodestudio.version`. The chart builds
+the GitHub URL for `c8oforms_standalone.tar.gz` from that tag.
+
+For a version that has no public release, use a temporary private values override with the complete
+HTTPS URL and SHA-256 of the matching standalone bundle. `archiveUrl` takes precedence over the
+public URL, and the same tar layout is required. Keep this override outside the repository.
+
+```yaml
+nocodestudio:
+  archiveUrl: "https://artifacts.example.invalid/c8oforms_standalone.tar.gz"
+  archiveSha256: "<64 hexadecimal characters>"
+```
+
 Any URL in public chart defaults/examples becomes public. Helm release data and rendered ConfigMaps
 also contain an override, so restrict their access and do not share rendered manifests.
 See [the source contract](../../docs/application-release-contract.md).
@@ -894,7 +905,16 @@ See [the source contract](../../docs/application-release-contract.md).
 A nonempty `nocodestudio.archiveSha256` must contain exactly 64 hexadecimal characters (either
 case); malformed values fail Helm rendering. On a fresh application download the init verifies
 the tar before extraction and stops on mismatch. Empty keeps the previous behavior. It does not
-reimport or revalidate applications in retained installations, nor change their projects or credentials.
+reimport or revalidate applications in retained installations.
+
+When No Code Studio is enabled, workspace setup creates the encrypted
+`BaserowIntegration.bridge.key.secret` global symbol if it is absent. This also covers retained
+workspaces and archives selected by URL. The stable 2.1.23 bundle does not use this symbol. The
+chart reads the workspace engine passphrase or uses the engine default. Startup and upgrades
+reuse the existing symbol, and replicas using the same workspace share it. Include the workspace
+configuration in backups. Keep the engine passphrase and symbol file location consistent across
+replicas. Installations that override either setting through JVM options should provision the
+symbol in their effective symbol file using their effective passphrase before using the bridge.
 
 The CouchDB uuid becomes stable on the first upgrade using this chart. Unless you explicitly preserve the old
 server uuid in `couchdb.uuid`, that first change can cause FullSync replication checkpoints to be rebuilt once.

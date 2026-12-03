@@ -23,7 +23,7 @@ CHART = Path(__file__).resolve().parents[1] / 'stable/convertigo'
 
 def render(*options):
     return [x for x in yaml.safe_load_all(subprocess.check_output(
-        ['helm', 'template', 'startup', str(CHART), '--set-string', 'nocodestudio.version=fixture-published-release', *options], text=True)) if x]
+        ['helm', 'template', 'startup', str(CHART), *options], text=True)) if x]
 
 
 def engine(docs):
@@ -43,6 +43,7 @@ def assert_render_failure(*options):
 
 
 default = render()
+public_version = yaml.safe_load((CHART / 'values.yaml').read_text())['nocodestudio']['version']
 pod = engine(default)
 init = pod['initContainers'][0]
 assert init['name'] == 'workspace-setup' and init['securityContext']['runAsUser'] == 0
@@ -94,6 +95,11 @@ assert 'startupProbe' not in engine(render('--set', 'startupProbe.enabled=false'
 assert engine(render('--set', 'startupProbe=null'))['containers'][0]['startupProbe']
 # Reused old values without any of the new keys retain safe startup defaults.
 assert engine(render('--set', 'admin=null', '--set', 'projectInstallation=null', '--set', 'awsMarketplace=null'))['initContainers']
+for options, expected in [([], True), (['--set', 'nocodestudio.enable=false'], False)]:
+    upgrade = engine(render('--is-upgrade', *options))['initContainers'][0]
+    mounts = {m['name'] for m in upgrade['volumeMounts']}
+    assert ('credential-bootstrap' in mounts) == expected
+    assert not {'installation-credentials', 'admin-credential'} & mounts
 print('PASS startup/init, generated/existing admin Secret, database references, RWX/Sentinel and legacy values')
 
 with tempfile.TemporaryDirectory(prefix='chart-startup-fixture-') as directory:
@@ -155,7 +161,7 @@ print(hashlib.sha512(sys.stdin.buffer.read()).hexdigest()+'  -')
         assert (p.returncode != 0) if fail else (p.returncode == 0), 'Installer fixture returned unexpected status'
         return p
     pending = root / 'pending-release'; pending.mkdir(); pending_count = root / 'pending-count'
-    script.write_text(installer(default).replace('NOCODESTUDIO_VERSION="fixture-published-release"','NOCODESTUDIO_VERSION=""'))
+    script.write_text(installer(default).replace(f'NOCODESTUDIO_VERSION="{public_version}"','NOCODESTUDIO_VERSION=""'))
     run(env(pending, pending_count),fail=True)
     assert not pending_count.exists() and not (pending/'configuration').exists()
     # Retained installations with no selected version do not fetch an unknown application release.
@@ -169,18 +175,23 @@ print(hashlib.sha512(sys.stdin.buffer.read()).hexdigest()+'  -')
     assert retained_properties.read_text()=='fixture=keep\n' and not pending_count.exists()
     assert not (retained/'projects/BaserowIntegration').exists()
     custom_url="https://artifacts.example.invalid/build/bundle.tar.gz?literal=$fixture_literal&label='x'"
-    script.write_text(installer(render('--set-string','nocodestudio.archiveUrl='+custom_url,'--set-string','nocodestudio.version=')))
+    digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+    script.write_text(installer(render('--set-string','nocodestudio.archiveUrl='+custom_url,'--set-string','nocodestudio.archiveSha256='+digest)))
     private_workspace=root/'private-download';private_workspace.mkdir();private_count=root/'private-count'
     downloaded=run(env(private_workspace,private_count,EXPECTED_ARCHIVE_URL=custom_url))
     assert custom_url not in downloaded.stdout+downloaded.stderr
     assert private_count.read_text()=='download\n'
     assert not list(private_workspace.glob('.chart-install.??????'))
+    future = root / 'future-release'; future.mkdir()
+    script.write_text(installer(render('--set-string', 'nocodestudio.version=2.3.0')))
+    run(env(future, root/'future-count',
+            EXPECTED_ARCHIVE_URL='https://github.com/convertigo/C8oForms/releases/download/2.3.0/c8oforms_standalone.tar.gz'))
     # Real digest verification of a synthetic tar: failure must precede project extraction/publication.
-    digest=hashlib.sha256(archive.read_bytes()).hexdigest()
     for label,expected,fail in [('valid',digest.upper(),False),('mismatch','0'*64,True)]:
         script.write_text(installer(render('--set-string','nocodestudio.archiveSha256='+expected)))
         target=root/('checksum-'+label);target.mkdir()
-        result=run(env(target,root/('count-'+label)),fail=fail)
+        result=run(env(target,root/('count-'+label),
+                       EXPECTED_ARCHIVE_URL=f'https://github.com/convertigo/C8oForms/releases/download/{public_version}/c8oforms_standalone.tar.gz'),fail=fail)
         assert (target/'projects/BaserowIntegration').exists() != fail
         if fail:
             assert 'SHA-256 verification failed' in result.stderr

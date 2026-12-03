@@ -127,7 +127,9 @@ spec:
             - |
               i=0
               while [ ! -s "$REDIS_PASSWORD_FILE" ] && [ "$i" -lt 120 ]; do i=$((i+1)); sleep 1; done
+              [ -s "$REDIS_PASSWORD_FILE" ] || { echo "Missing Redis password file: ${REDIS_PASSWORD_FILE:-REDIS_PASSWORD_FILE is not set}" >&2; exit 1; }
               REDIS_PASSWORD={{ include "convertigo.redisReadPasswordFile" . }} || exit 1
+              [ -n "$REDIS_PASSWORD" ] || { echo "Empty Redis password in $REDIS_PASSWORD_FILE" >&2; exit 1; }
               export JAVA_OPTS="$JAVA_OPTS -Dconvertigo.engine.session.redis.password=$REDIS_PASSWORD"
               exec /docker-entrypoint.sh convertigo
           {{- else }}

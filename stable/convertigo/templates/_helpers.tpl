@@ -615,7 +615,8 @@ JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary 
 {{- if $prior.found -}}
   {{- range $prior.env -}}{{- if eq .name "JAVA_OPTS" -}}{{- $javaOpts = .value -}}{{- end -}}{{- end -}}
 {{- else -}}{{- $javaOpts = include "convertigo.javaOpts" . -}}{{- end -}}
-{{- if and $embeddedRedis (include "convertigo.legacyCredentials" .) }}
+{{- /* The engine command reads a Redis password file through REDIS_PASSWORD_FILE, also on a fresh installation. */ -}}
+{{- if and $embeddedRedis (or (include "convertigo.legacyCredentials" .) (eq (include "convertigo.redisPasswordSource" .) "file")) }}
 {{- include "convertigo.redisPasswordEnv" . | trim | nindent 0 }}
 {{- end }}
 - name: JAVA_OPTS

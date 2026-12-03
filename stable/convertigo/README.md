@@ -55,7 +55,7 @@ Find below the values.yaml customization options :
 | redis.auth.enabled                | true                   | Enable Redis AUTH for the embedded Redis. |
 | redis.auth.password | | Historical values remain accepted; managed Redis credentials use generated or existing Secrets. |
 | redis.auth.existingSecret         |                        | Existing secret holding the Redis password (key `redis.auth.existingSecretPasswordKey`, default `redis-password`), used instead of `redis.auth.password`. |
-| redis.auth.passwordFile           |                        | File holding the Redis password, provided in the Redis and Convertigo pods by your own volumes (for example a Vault agent). Used instead of `password` and `existingSecret`. |
+| redis.auth.passwordFile           |                        | File holding the Redis password, provided in the Redis and Convertigo pods by your own volumes (for example a Vault agent). Leading and trailing CR/LF are removed. Used instead of `password` and `existingSecret`. |
 | redis.tls.enabled                 | false                  | Enable TLS on the embedded Redis and configure Convertigo to connect with `rediss`. |
 | redis.tls.authClients             | true                   | Require client certificates on the embedded Redis when TLS is enabled. Set false for server-side TLS only. |
 | redis.tls.existingSecret          |                        | Secret mounted in both Redis and Convertigo pods for Redis TLS/mTLS certificates and Java stores. Empty: the files are provided at `redis.tls.mountPath` by your own volumes. |

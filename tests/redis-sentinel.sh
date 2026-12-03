@@ -92,3 +92,66 @@ expect_failure "${embedded[@]}" --set redis.sentinel.replicas=2
 expect_failure "${embedded[@]}" --set redis.sentinel.quorum=4
 expect_failure "${embedded[@]}" --set 'redis.sentinel.masterName=bad name'
 echo 'PASS Redis single/external/Sentinel/TLS rendering and invalid configurations'
+
+# Execute the rendered password-file paths with synthetic data and fake entrypoints.
+python3 - "$chart" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import yaml
+
+with tempfile.TemporaryDirectory(prefix='redis-password-file-') as directory:
+    root = Path(directory)
+    password_file = root / 'password file'
+    base = ['helm', 'template', 'file-auth', sys.argv[1], '--set', 'redis.enabled=true',
+            '--set-string', 'redis.auth.passwordFile=' + str(password_file)]
+    env = dict(os.environ, KUBECONFIG='/dev/null', REDIS_PASSWORD_FILE=str(password_file),
+               PATH=str(root) + os.pathsep + os.environ['PATH'])
+
+    def render(*options):
+        rendered = subprocess.check_output([*base, *options], env=env, text=True)
+        return [doc for doc in yaml.safe_load_all(rendered) if doc]
+
+    single = render()
+    ha = render('--set', 'redis.sentinel.enabled=true')
+    common = next(doc['data']['common.sh'] for doc in ha if 'common.sh' in doc.get('data', {}))
+    for role in ('redis', 'sentinel'):
+        script = next(doc['data'][role + '.sh'] for doc in ha if role + '.sh' in doc.get('data', {}))
+        assert '. /scripts/common.sh' in script
+    sentinel_command = ['sh', '-c', common + '\nprintf "%s" "$REDISCLI_AUTH"']
+    redis = next(doc['spec']['template']['spec']['containers'][0] for doc in single
+                 if doc['kind'] == 'Deployment' and doc['metadata']['name'].endswith('-redis'))
+    redis_command = [*redis['command'], *redis['args']]
+    stub = root / 'docker-entrypoint.sh'
+    stub.write_text('#!/bin/sh\nwhile [ "$#" -gt 2 ]; do shift; done\n'
+                    'test "$1" = --requirepass && printf "%s" "$2"\n')
+    stub.chmod(0o700)
+    engine_stub = root / 'engine-entrypoint'
+    engine_stub.write_text('#!/bin/sh\ntest "$1" = convertigo && printf "%s" "$JAVA_OPTS"\n')
+    engine_stub.chmod(0o700)
+
+    def engine_command(docs):
+        container = next(doc['spec']['template']['spec']['containers'][0] for doc in docs
+                         if doc['kind'] == 'Deployment' and doc['metadata']['name'].endswith('-convertigo'))
+        shell, flag, script = container['command']
+        assert 'exec /docker-entrypoint.sh convertigo' in script
+        return [shell, flag, script.replace('/docker-entrypoint.sh', str(engine_stub))]
+
+    commands = [(redis_command, b''), (sentinel_command, b'')]
+    commands.extend((engine_command(docs), b'-Dfixture=true -Dconvertigo.engine.session.redis.password=')
+                    for docs in (single, ha))
+    env.update(JAVA_OPTS='-Dfixture=true', HEADLESS_SERVICE='redis-headless', HOSTNAME='redis-0',
+               POD_NAMESPACE='default', CLUSTER_DOMAIN='cluster.local')
+    cases = [(b'\nfixture\n', b'fixture'), (b'\r\n\rfixture\r\n\r', b'fixture'),
+             (b'fixture', b'fixture'), (b'\r fixture\t\r\n', b' fixture\t'),
+             (b'\nline\r\ninside\n', b'line\r\ninside')]
+    for raw, expected in cases:
+        password_file.write_bytes(raw)
+        for command, prefix in commands:
+            result = subprocess.run(command, env=env, capture_output=True)
+            assert result.returncode == 0 and not result.stderr and result.stdout == prefix + expected, (
+                'Rendered Redis password-file reader changed the wrong bytes')
+print('PASS Redis password files trim only edge CR/LF in single Redis, Sentinel and Convertigo')
+PY

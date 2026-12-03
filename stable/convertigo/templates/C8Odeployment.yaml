@@ -117,7 +117,15 @@ spec:
         - name: {{ .Chart.Name }}
           {{- if $redisPasswordFile }}
           {{- /* The password file can be written by a sidecar (Vault agent) after the container starts */}}
-          command: ["/bin/sh", "-c", "i=0; while [ ! -s \"$REDIS_PASSWORD_FILE\" ] && [ $i -lt 120 ]; do i=$((i+1)); sleep 1; done; export JAVA_OPTS=\"$JAVA_OPTS -Dconvertigo.engine.session.redis.password=$(cat \"$REDIS_PASSWORD_FILE\")\"; exec /docker-entrypoint.sh convertigo"]
+          command:
+            - /bin/sh
+            - -c
+            - |
+              i=0
+              while [ ! -s "$REDIS_PASSWORD_FILE" ] && [ "$i" -lt 120 ]; do i=$((i+1)); sleep 1; done
+              REDIS_PASSWORD={{ include "convertigo.redisReadPasswordFile" . }} || exit 1
+              export JAVA_OPTS="$JAVA_OPTS -Dconvertigo.engine.session.redis.password=$REDIS_PASSWORD"
+              exec /docker-entrypoint.sh convertigo
           {{- else }}
           command: ["/bin/sh", "-c", "exec /docker-entrypoint.sh convertigo"]
           {{- end }}

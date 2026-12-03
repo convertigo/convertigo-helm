@@ -242,6 +242,11 @@ Environment variables giving the embedded Redis password to a container (REDIS_P
 {{- end -}}
 {{- end }}
 
+{{/* Read a password file, stripping CR and LF only at its edges. */}}
+{{- define "convertigo.redisReadPasswordFile" -}}
+$(LC_ALL=C awk '{ password = password separator $0; separator = "\n" } END { sub(/^[\r\n]+/, "", password); sub(/[\r\n]+$/, "", password); printf "%s", password }' "$REDIS_PASSWORD_FILE")
+{{- end -}}
+
 {{/*
 True when the embedded Redis runs with Sentinel.
 */}}

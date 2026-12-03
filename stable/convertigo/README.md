@@ -817,6 +817,9 @@ Only the first installation generates a 48-character administrator Secret when `
 is empty. An upgrade reuses a generated Secret through lookup and never creates a replacement.
 Only the fresh-workspace init mounts the credential and writes its hash privately. Existing
 administrator credentials are never reset, even when an existing Secret is selected later.
+If that first init stops before completion (for example an application archive that fails its download
+or checksum), a chart upgrade cannot complete it: its init stops with an explicit error. Correct the
+values, then install the release again on new volumes.
 Retrieve initial credentials through your approved secret-management procedure, not application logs.
 Preserve the Secret along with workspace backups.
 

@@ -57,6 +57,11 @@ data:
     if [[ -f "$WORKSPACE/.chart-install-complete" ]] || { [[ ! -f "$CONFIG_DIR/.chart-crypto-state" ]] && { [[ -n "$(ls -A "$CONFIG_DIR" 2>/dev/null)" ]] || [[ -n "$(ls -A "$PROJECTS_DIR" 2>/dev/null)" ]]; }; }; then
       PRESERVE_CREDENTIALS=true
     fi
+    # A chart update does not mount the credentials of a new installation: an interrupted one cannot complete then.
+    if [[ "$PRESERVE_CREDENTIALS" == true && ! -f "$WORKSPACE/.chart-install-complete" ]] && grep -q -x 'mode=new' "$CONFIG_DIR/.chart-crypto-state" 2>/dev/null; then
+      echo "The first installation of this workspace did not complete; install the release again on new volumes" >&2
+      exit 1
+    fi
     # A new No Code workspace needs a selected release or an explicit archive source. Existing
     # projects remain untouched; never request an empty or guessed public tag.
     if [[ "$INSTALL_ENABLED" == true && "$NOCODESTUDIO_ENABLED" == true ]]; then

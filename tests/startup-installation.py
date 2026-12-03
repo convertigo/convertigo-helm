@@ -197,6 +197,13 @@ print(hashlib.sha512(sys.stdin.buffer.read()).hexdigest()+'  -')
             assert 'SHA-256 verification failed' in result.stderr
             assert not (target/'.chart-install-complete').exists()
             assert not (target/'projects/FixtureLibrary').exists()
+            # A chart update with the corrected digest has no new-installation credentials: it must stop, not complete.
+            script.write_text(installer(render('--is-upgrade','--set-string','nocodestudio.archiveSha256='+digest)))
+            resumed=run(env(target,root/'count-upgrade'),fail=True)
+            assert 'did not complete' in resumed.stderr and not (root/'count-upgrade').exists()
+            assert not (target/'.chart-install-complete').exists()
+            assert not (target/'projects/BaserowIntegration').exists()
+            script.write_text(installer(render('--set-string','nocodestudio.archiveSha256='+expected)))
     # A changed checksum has no effect on retained workspaces and triggers no download.
     run(env(retained,pending_count))
     assert retained_properties.read_text()=='fixture=keep\n' and not pending_count.exists()

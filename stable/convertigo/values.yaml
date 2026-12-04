@@ -128,7 +128,7 @@ service:
 ingress:
   enabled: true
   className: nginx
-  # When false, the / -> /convertigo/ redirect ingress is not created.
+  # When false, / is not redirected to rootRedirect.
   rootRedirectEnabled: true
   annotations:
     service.beta.kubernetes.io/aws-load-balancer-proxy-protocol: "*"

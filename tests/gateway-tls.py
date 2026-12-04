@@ -48,11 +48,16 @@ BODY_SIZE = 'nginx.ingress.kubernetes.io/proxy-body-size'
 def normalized(*args, **kwargs):
     # What these options touch: the Ingress objects, and no Gateway API object or generated TLS Secret by default.
     # The other objects are covered by their own tests (rollout strategy, CouchDB, credentials...). The default body
-    # size of the Ingress changed afterwards (500m to 1025m): it is checked in 8.
-    ds = docs(*args, **kwargs)
+    # size of the Ingress changed afterwards (500m to 1025m): it is checked in 8. The root redirect moved afterwards from
+    # a second Ingress to the app-root annotation: it is checked in ingress-root-redirect.py.
+    ds = [d for d in docs(*args, **kwargs) if not (d['kind'] == 'Ingress' and d['metadata']['name'].endswith('-root'))]
     for d in ds:
         if d['kind'] == 'Ingress':
-            d['metadata'].get('annotations', {}).pop(BODY_SIZE, None)
+            annotations = d['metadata'].get('annotations', {})
+            annotations.pop(BODY_SIZE, None)
+            annotations.pop('nginx.ingress.kubernetes.io/app-root', None)
+            if not annotations:
+                d['metadata'].pop('annotations', None)
     return ([d for d in ds if d['kind'] in ('Ingress', 'Gateway', 'HTTPRoute')]
             + [d['metadata']['name'] for d in ds if d['kind'] == 'Secret' and d.get('type') == 'kubernetes.io/tls'])
 

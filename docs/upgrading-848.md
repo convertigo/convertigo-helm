@@ -43,6 +43,16 @@ this value is their limit. A value set in your own values is kept.
 Frontends in front of the ingress keep their own limits. With NGINX Gateway Fabric, request bodies stay limited
 to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of the chart.
 
+## Root redirect of the ingress
+
+The redirect of `/` to `rootRedirect` moves from a second ingress, `<release>-convertigo-root`, to the
+`nginx.ingress.kubernetes.io/app-root` annotation of the main ingress. Its status code goes from 301 to 302.
+The ingress-nginx admission webhook refused any update of the two ingresses, which both declared `/` on the same
+host. The upgrade deletes the second ingress; until then, the main one carries a disabled canary annotation, which
+the next upgrade removes. A rendering without cluster access (`helm template`, GitOps) cannot see the second
+ingress: delete it once before applying the upgrade. `ingress.rootRedirectEnabled=false` is no longer needed as
+a workaround. `rootRedirect` must be a path: ingress-nginx ignores an absolute URL in `app-root`.
+
 ## JSON logs on the standard output
 
 `logs.stdoutFormat` (default `text`) leaves the rendered Deployment unchanged. Set it to `json` or `json-ecs` to add

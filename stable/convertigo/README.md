@@ -76,6 +76,8 @@ Find below the values.yaml customization options :
 | ingress.enabled                   | true                   | Set to true if you want to deploy an ingress (recommended in most cases). |
 | ingress.className                 | nginx                  | Default is Nginx ingress. Ensure that an Nginx controller is deployed in your cluster. |
 | ingress.annotations               |                        | Nginx ingress annotations for handling sticky sessions. Convertigo workers need sticky sessions based on route cookies. Default `values.yaml` provides the correct setup. |
+| ingress.rootRedirectEnabled       | true                   | Redirect `/` to `rootRedirect` (302, ingress-nginx `app-root` annotation of the single ingress). |
+| rootRedirect                      | /convertigo/           | Path `/` redirects to, for the ingress and the Gateway API. It must start with `/`. |
 | gateway.enabled                   | false                  | Expose Convertigo through the Gateway API (HTTPRoute) instead of the ingress; requires `ingress.enabled=false`. See [Gateway API](#gateway-api). |
 | gateway.parentRefs                | []                     | Existing Gateway the routes attach to (name, namespace, sectionName). |
 | gateway.gatewayClassName          | empty                  | When set, the chart creates its own Gateway with HTTP and HTTPS listeners for this GatewayClass. |

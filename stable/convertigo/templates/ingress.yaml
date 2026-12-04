@@ -24,6 +24,19 @@
   {{- $_ := unset $annotations "nginx.ingress.kubernetes.io/session-cookie-path" }}
   {{- $_ := unset $annotations "nginx.ingress.kubernetes.io/session-cookie-httponly" }}
 {{- end }}
+{{- /* A single Ingress declares "/": ingress-nginx refuses a second Ingress with the same host and path. */}}
+{{- if or (not (hasKey .Values.ingress "rootRedirectEnabled")) .Values.ingress.rootRedirectEnabled }}
+  {{- $rootRedirect := default "/convertigo/" .Values.rootRedirect }}
+  {{- if not (hasPrefix "/" $rootRedirect) }}
+    {{- fail "rootRedirect must be a path starting with / for the ingress root redirect" }}
+  {{- end }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/app-root" $rootRedirect }}
+{{- end }}
+{{- /* Earlier charts declared "/" in a second Ingress, which this upgrade deletes only after updating this one.
+       Meanwhile, a disabled canary annotation lets ingress-nginx accept the update. */}}
+{{- if lookup "networking.k8s.io/v1" "Ingress" .Release.Namespace (printf "%s-root" $fullName) }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/canary" "false" }}
+{{- end }}
 {{- if semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion -}}
 apiVersion: networking.k8s.io/v1
 {{- else if semverCompare ">=1.14-0" .Capabilities.KubeVersion.GitVersion -}}

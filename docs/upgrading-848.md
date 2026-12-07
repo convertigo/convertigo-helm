@@ -35,6 +35,33 @@ an archive for a new workspace; it does not replace an existing C8oForms project
 Review any application upgrade separately. Existing Secrets, passwords, symbols and effective crypto
 phrase stay unchanged. Fresh passwords are generated/provided; a custom phrase stays explicit opt-in.
 
+## Request body size of the ingress
+
+The default `nginx.ingress.kubernetes.io/proxy-body-size` goes from 500m to 1025m: 1 GiB of administration uploads
+(project archives and bundles) plus their multipart envelope. Convertigo does not limit these uploads by default, so
+this value is their limit. A value set in your own values is kept.
+Frontends in front of the ingress keep their own limits. With NGINX Gateway Fabric, request bodies stay limited
+to 1m until `gateway.nginxGatewayFabric.enabled=true` attaches the policies of the chart.
+
+## Root redirect of the ingress
+
+The redirect of `/` to `rootRedirect` moves from a second ingress, `<release>-convertigo-root`, to the
+`nginx.ingress.kubernetes.io/app-root` annotation of the main ingress. Its status code goes from 301 to 302.
+The ingress-nginx admission webhook refused any update of the two ingresses, which both declared `/` on the same
+host. The upgrade deletes the second ingress; until then, the main one carries a disabled canary annotation, which
+the next upgrade removes. A rendering without cluster access (`helm template`, GitOps) cannot see the second
+ingress: delete it once before applying the upgrade. `ingress.rootRedirectEnabled=false` is no longer needed as
+a workaround. `rootRedirect` must be a path: ingress-nginx ignores an absolute URL in `app-root`.
+
+## JSON logs on the standard output
+
+`logs.stdoutFormat` (default `text`) leaves the rendered Deployment unchanged. Set it to `json` or `json-ecs` to add
+`LOG_STDOUT_FORMAT` with this value to the Convertigo container: with an 8.4.8 image, the standard output then carries
+one JSON object per line, with Convertigo field names (`json`) or Elastic Common Schema ones (`json-ecs`), while
+`engine.log` and the **Logs** view of the administration console stay in text. Update
+the parser of your log collector at the same time: the `^!` multi-line rule of the text format no longer applies.
+Older images ignore the variable and keep the text format. Any other value fails the rendering.
+
 ## AwsMetering installed on the wrong provider
 
 `awsMarketplace.enabled=false` prevents future installation. It does **not** unload or delete an

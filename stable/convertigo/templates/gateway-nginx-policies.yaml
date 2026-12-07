@@ -1,0 +1,37 @@
+{{- $gateway := default dict .Values.gateway -}}
+{{- $ngf := default dict $gateway.nginxGatewayFabric -}}
+{{- if and $gateway.enabled $ngf.enabled -}}
+{{- $fullName := include "convertigo.fullname" . -}}
+# NGINX Gateway Fabric ignores the HTTPRoute timeouts and limits request bodies to 1m by default: these policies give
+# the route of the chart the limits of the Ingress.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "convertigo.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $fullName }}
+  body:
+    maxSize: {{ default "1025m" $ngf.maxBodySize | quote }}
+    timeout: {{ default "300s" $ngf.bodyTimeout | quote }}
+---
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "convertigo.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ $fullName }}
+  timeout:
+    connect: {{ default "5s" $ngf.connectTimeout | quote }}
+    read: {{ default "3600s" $ngf.readTimeout | quote }}
+    send: {{ default "3600s" $ngf.sendTimeout | quote }}
+{{- end }}

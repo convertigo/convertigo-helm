@@ -69,8 +69,8 @@ creation can resume with the same identity. An unexpected existing account/crede
 
 ## Existing installations and ordinary Helm upgrades
 
-Generation is installation-only. On upgrades, `lookup` reuses the complete data of already-generated
-installation and administrator Secrets, including additional keys. No random fallback fills a missing
+Account credentials are generated on installation. On upgrades, `lookup` reuses the complete data of
+already-generated installation and administrator Secrets, including additional keys. No random fallback fills a missing
 Secret or key during an upgrade. Explicit component Secret references remain in use. Historical
 8.4.7 values are accepted without `credentials.adoptExisting`; that field is retained only as an inert
 compatibility setting. No account initialization or Baserow signup-policy write runs on upgrade.
@@ -85,10 +85,12 @@ separate, explicitly approved migration. The historical JAVA_OPTS entry is prese
 settings such as JXMX and plugin options still evolve normally. A separate approved change is needed
 to replace an existing JAVA_OPTS entry without changing its credential identity.
 
-Workspace initialization skips all credential, administrator, crypto and symbol writes for upgrades
-or retained workspaces. Existing engine properties, global symbols and user-role records remain
-untouched. This includes an absent crypto property (the engine's established default) and existing
-JVM overrides. The chart neither re-encrypts data nor resets passwords. Changes to Secret contents
+On upgrades and retained workspaces, workspace initialization preserves engine properties, existing
+symbol values and user-role records. With No Code Studio enabled, it adds the encrypted Baserow
+bridge symbol if absent, under the workspace installation lock. The chart README describes
+the passphrase and symbol file requirements. [Chart README](../stable/convertigo/README.md#preparing-an-848-upgrade)
+
+Changes to Secret contents
 or new credential values supplied during an upgrade do not authorize an account/password change.
 Keep the matching Secret data with persistent storage; restore a missing managed Secret from its
 backup rather than generating a replacement identity.

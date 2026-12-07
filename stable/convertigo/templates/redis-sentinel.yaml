@@ -21,7 +21,7 @@ common.sh: |
 
   if [ -n "${REDIS_PASSWORD_FILE:-}" ]; then
     wait_file "$REDIS_PASSWORD_FILE"
-    REDIS_PASSWORD="$(cat "$REDIS_PASSWORD_FILE")"
+    REDIS_PASSWORD={{ include "convertigo.redisReadPasswordFile" . }}
   fi
   REDIS_PASSWORD="${REDIS_PASSWORD:-}"
   [ -z "$REDIS_PASSWORD" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"

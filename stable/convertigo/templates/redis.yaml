@@ -90,7 +90,15 @@ spec:
           {{- end }}
           {{- if eq $redisPasswordSource "file" }}
           {{- /* The password file can be written by a sidecar (Vault agent) after the container starts */}}
-          command: ["sh", "-c", "i=0; while [ ! -s \"$REDIS_PASSWORD_FILE\" ] && [ $i -lt 120 ]; do i=$((i+1)); sleep 1; done; exec docker-entrypoint.sh \"$@\" --requirepass \"$(cat \"$REDIS_PASSWORD_FILE\")\"", "redis"]
+          command:
+            - sh
+            - -c
+            - |
+              i=0
+              while [ ! -s "$REDIS_PASSWORD_FILE" ] && [ "$i" -lt 120 ]; do i=$((i+1)); sleep 1; done
+              REDIS_PASSWORD={{ include "convertigo.redisReadPasswordFile" . }} || exit 1
+              exec docker-entrypoint.sh "$@" --requirepass "$REDIS_PASSWORD"
+            - redis
           {{- end }}
           args:
             {{- if eq $redisPasswordSource "file" }}

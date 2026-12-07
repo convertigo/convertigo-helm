@@ -25,6 +25,7 @@ image:
 # ====== Convertigo NoCode Studio ==============
 nocodestudio:
     enable: true
+    # Latest stable public C8oForms 2.1.x release with a standalone bundle.
     version: "2.1.23"
     # Optional complete HTTPS URL of a compatible standalone tar bundle. Empty keeps public GitHub.
     # Private test URLs belong only in uncommitted overrides, never public chart defaults.
@@ -127,7 +128,7 @@ service:
 ingress:
   enabled: true
   className: nginx
-  # When false, the / -> /convertigo/ redirect ingress is not created.
+  # When false, / is not redirected to rootRedirect.
   rootRedirectEnabled: true
   annotations:
     service.beta.kubernetes.io/aws-load-balancer-proxy-protocol: "*"
@@ -149,7 +150,9 @@ ingress:
     nginx.ingress.kubernetes.io/session-cookie-secure: "false"
     nginx.ingress.kubernetes.io/session-cookie-path: "/convertigo"
     nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: 500m
+    # Largest request body, and size limit of the Convertigo administration uploads (project archives and bundles),
+    # which Convertigo does not limit by default: 1 GiB of archives plus 1 MiB of multipart envelope.
+    nginx.ingress.kubernetes.io/proxy-body-size: 1025m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 
@@ -179,13 +182,27 @@ gateway:
   hostnames: []
   # When false, / is not redirected to rootRedirect.
   rootRedirectEnabled: true
-  # Timeouts of the Convertigo and Baserow routes, as the Ingress proxy timeouts.
+  # Timeouts of the Convertigo and Baserow routes, as the Ingress proxy timeouts. Some controllers ignore them,
+  # NGINX Gateway Fabric among them: see nginxGatewayFabric.
   timeouts:
     request: 3600s
     backendRequest: 3600s
   # Several Convertigo replicas with Tomcat sessions need sticky sessions, for example
   # {type: Cookie, sessionName: route} (Gateway API experimental channel). Redis sessions do not.
   sessionPersistence: {}
+  # NGINX Gateway Fabric 2.6 or later: ClientSettingsPolicy and ProxySettingsPolicy (gateway.nginx.org/v1alpha1)
+  # attached to the route of the chart. Without them, NGF accepts request bodies up to 1m and keeps the 60s NGINX
+  # proxy timeouts, whatever the route timeouts. Needs the NGF policy CRDs: enable it only with this controller.
+  nginxGatewayFabric:
+    enabled: false
+    # Largest request body, as the Ingress: 1 GiB of administration uploads plus 1 MiB of multipart envelope.
+    maxBodySize: 1025m
+    # Longest pause between two reads of a request body.
+    bodyTimeout: 300s
+    # Towards Convertigo and Baserow: connection, then longest pause between two reads or two writes.
+    connectTimeout: 5s
+    readTimeout: 3600s
+    sendTimeout: 3600s
 
 # ====== TLS certificate ======================================================================================
 tls:
@@ -260,6 +277,13 @@ webStudio:
 #   studio   the builds started from the web Studio: nodejs, npm packages, applications
 #   all      the applications deployed without their build, built at startup
 serverBuild:
+
+# ====== Logs =================================================================================================
+logs:
+  # Format of the engine logs on the pod standard output: text (the lines of engine.log), json (one JSON object
+  # per line, Convertigo 8.4.8+) or json-ecs (the same lines with the Elastic Common Schema field names).
+  # engine.log and the Logs view of the administration console stay in text.
+  stdoutFormat: text
 
 # ====== Session store (sticky or stateless) ================================================================
 sessionStore:

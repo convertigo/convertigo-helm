@@ -242,6 +242,11 @@ Environment variables giving the embedded Redis password to a container (REDIS_P
 {{- end -}}
 {{- end }}
 
+{{/* Read a password file, stripping CR and LF only at its edges. */}}
+{{- define "convertigo.redisReadPasswordFile" -}}
+$(LC_ALL=C awk '{ password = password separator $0; separator = "\n" } END { sub(/^[\r\n]+/, "", password); sub(/[\r\n]+$/, "", password); printf "%s", password }' "$REDIS_PASSWORD_FILE")
+{{- end -}}
+
 {{/*
 True when the embedded Redis runs with Sentinel.
 */}}
@@ -626,7 +631,8 @@ JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary 
 {{- if $prior.found -}}
   {{- range $prior.env -}}{{- if eq .name "JAVA_OPTS" -}}{{- $javaOpts = .value -}}{{- end -}}{{- end -}}
 {{- else -}}{{- $javaOpts = include "convertigo.javaOpts" . -}}{{- end -}}
-{{- if and $embeddedRedis (include "convertigo.legacyCredentials" .) }}
+{{- /* The engine command reads a Redis password file through REDIS_PASSWORD_FILE, also on a fresh installation. */ -}}
+{{- if and $embeddedRedis (or (include "convertigo.legacyCredentials" .) (eq (include "convertigo.redisPasswordSource" .) "file")) }}
 {{- include "convertigo.redisPasswordEnv" . | trim | nindent 0 }}
 {{- end }}
 - name: JAVA_OPTS
@@ -635,6 +641,14 @@ JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary 
   value: '{{ .Values.image.jxmx }}'
 - name: LOG_STDOUT
   value: "true"
+{{- $stdoutFormat := (.Values.logs | default dict).stdoutFormat | default "text" | toString | lower }}
+{{- if not (has $stdoutFormat (list "text" "json" "json-ecs")) }}
+{{- fail "logs.stdoutFormat must be text, json or json-ecs" }}
+{{- end }}
+{{- if ne $stdoutFormat "text" }}
+- name: LOG_STDOUT_FORMAT
+  value: {{ $stdoutFormat }}
+{{- end }}
 - name: LOG_FILE
   value: "true"
 - name: COOKIE_PATH

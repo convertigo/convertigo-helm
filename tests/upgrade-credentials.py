@@ -187,12 +187,17 @@ with tempfile.TemporaryDirectory(prefix='helm-upgrade-credentials-') as tmp:
             originals={f:(f.read_bytes(),f.stat().st_mode) for f in [properties,symbols,roles]}
             tools=directory/'tools';tools.mkdir(exist_ok=True)
             flock=tools/'flock';flock.write_text('#!'+sys.executable+'\nimport fcntl,sys\nfcntl.flock(int(sys.argv[-1]),fcntl.LOCK_EX)\n');flock.chmod(0o755)
-            for tool in ['java','curl','sha512sum']:
+            bridge_calls=workspace/'bridge-calls'
+            java=tools/'java'
+            java.write_text('#!/bin/bash\n[[ ${@: -1} == baserow-bridge ]] || exit 99\nprintf "bridge\\n" >> "$WORKSPACE/bridge-calls"\n')
+            java.chmod(0o755)
+            for tool in ['curl','sha512sum']:
                 stub=tools/tool;stub.write_text('#!/bin/sh\nexit 99\n');stub.chmod(0o755)
             installer=directory/'upgrade-installer.sh';installer.write_text(script)
             run=subprocess.run(['bash',str(installer)],env=dict(os.environ,WORKSPACE=str(workspace),
                 PATH=str(tools)+os.pathsep+os.environ['PATH']),capture_output=True,text=True)
             assert run.returncode==0,'Existing workspace initializer failed'
+            assert bridge_calls.read_text()=='bridge\n'
             assert not (conf/'.chart-crypto-state').exists(),'Existing workspace received a new credential marker'
             assert all(f.read_bytes()==data and f.stat().st_mode==mode for f,(data,mode) in originals.items()), 'Existing workspace identity changed'
             assert API.objects==prior_objects and API.writes==0,'Fixture API was mutated'

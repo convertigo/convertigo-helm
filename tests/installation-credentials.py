@@ -87,10 +87,13 @@ assert 'convertigo.io/credential-schema: v1' in (CHART / 'templates/C8Opersisten
 print('PASS independent generated credentials, file-only engine bootstrap, guarded upgrades and Baserow init')
 if args.engine_lib is None:
     raise SystemExit(0)
-jars = [args.engine_lib / 'convertigo-engine-8.4.7.jar', args.engine_lib / 'dependencies-8.4.7.jar']
-assert all(p.exists() for p in jars), 'Matching 8.4.7 library fixtures are required'
+jars = sorted(args.engine_lib.glob('convertigo-engine-*.jar'))
+assert len(jars) == 1, 'One Convertigo engine library fixture is required'
+jars.append(args.engine_lib / jars[0].name.replace('convertigo-engine-', 'dependencies-', 1))
+assert jars[1].is_file(), 'Matching Convertigo dependency library fixture is required'
 classpath = os.pathsep.join(map(str, jars))
 initializer = CHART / 'files/bootstrap/InitializeWorkspace.java'
+bridge_key = b'BaserowIntegration.bridge.key.secret'
 with tempfile.TemporaryDirectory(prefix='installation-crypto-fixture-') as directory:
     root = Path(directory); inputs = root / 'credentials'; inputs.mkdir()
     values = {k:secrets.token_hex(32) for k in [*a,'crypto-passphrase']}
@@ -101,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix='installation-crypto-fixture-') as direc
                  BOOTSTRAP_ADOPT_EXISTING=str(adopt).lower(), BOOTSTRAP_CUSTOM_PASSPHRASE=str(custom).lower(), BOOTSTRAP_REDIS_PASSWORD='true', BOOTSTRAP_CRYPTO_COMPATIBLE=str(compatible).lower())
         p = subprocess.run([args.java,'-Xmx256m','--class-path',classpath,str(initializer),action],env=e,capture_output=True,text=True)
         assert (p.returncode != 0) if fail else (p.returncode == 0), 'Unexpected Java initializer status'
+        if action == 'baserow-bridge' and not fail:
+            assert not p.stdout and not p.stderr, 'Bridge initialization emitted output'
     blocked = root/'unconfirmed'; blocked.mkdir()
     call(blocked,'prepare',compatible=False,fail=True)
     assert not (blocked/'configuration/engine.properties').exists()
@@ -113,6 +118,8 @@ with tempfile.TemporaryDirectory(prefix='installation-crypto-fixture-') as direc
     symbols=first/'configuration/global_symbols.properties'; cipher=symbols.read_text()
     assert values['baserow-admin-password'] not in cipher and values['billing-password'] not in cipher
     assert 'lib_baserow.password.secret=x' in cipher and 'C8OBilling.password.secret=x' in cipher
+    call(first,'baserow-bridge')
+    assert bridge_key + b'=x' in symbols.read_bytes()
     assert properties.stat().st_mode & 0o777 == 0o600
     # A changed supplied passphrase or credential never modifies an initialized workspace.
     prior=properties.read_bytes(); old=values['crypto-passphrase']; (inputs/'crypto-passphrase').write_text(secrets.token_hex(32))
@@ -131,6 +138,11 @@ with tempfile.TemporaryDirectory(prefix='installation-crypto-fixture-') as direc
     call(legacy,'prepare',adopt=True,compatible=False); call(legacy,'symbols',adopt=True)
     assert lp.read_bytes()==prior_properties
     assert 'crypto.passphrase='+legacy_phrase in lp.read_text() and ls.read_bytes()==before
+    # A defined key, including an escaped property name, is never replaced or rewritten.
+    ls.write_bytes(before + b'BaserowIntegration\\.bridge.key.secret : fixture-existing\n')
+    before=ls.read_bytes()
+    call(legacy,'baserow-bridge')
+    assert ls.read_bytes()==before and lp.read_bytes()==prior_properties
     # An old workspace with no explicit passphrase keeps that absence (engine's existing setting).
     absent=root/'legacy-implicit'; (absent/'configuration').mkdir(parents=True)
     (absent/'configuration/engine.properties').write_text('fixture=value\n')
@@ -146,10 +158,13 @@ with tempfile.TemporaryDirectory(prefix='installation-crypto-fixture-') as direc
 import com.twinsoft.convertigo.engine.util.Crypto2;
 class RoundTrip { public static void main(String[] a) throws Exception {
 Properties p=new Properties(); try(var in=Files.newInputStream(Path.of(a[0]))){p.load(in);}
-String key=Files.readString(Path.of(a[1]));
+String key=a[1].equals("-") ? new String(System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                           : Files.readString(Path.of(a[1]));
 String expected=Files.readString(Path.of(a[2]));
 if(!expected.equals(Crypto2.decodeFromHexString(key,p.getProperty("lib_baserow.password.secret")))) System.exit(1);
 if(!Files.readString(Path.of(a[3])).equals(Crypto2.decodeFromHexString(key,p.getProperty("C8OBilling.password.secret")))) System.exit(1);
+String bridge=Crypto2.decodeFromHexString(key,p.getProperty("BaserowIntegration.bridge.key.secret"));
+if(Base64.getDecoder().decode(bridge).length != 32) System.exit(1);
 }}''')
     p=subprocess.run([args.java,'-Xmx256m','--class-path',classpath,str(check),str(symbols),str(inputs/'crypto-passphrase'),str(inputs/'baserow-admin-password'),str(inputs/'billing-password')],capture_output=True,text=True)
     assert p.returncode==0,'Fixture Crypto2 round-trip failed'
@@ -161,16 +176,28 @@ if(!Files.readString(Path.of(a[3])).equals(Crypto2.decodeFromHexString(key,p.get
     assert 'crypto.passphrase' not in ep.read_text()
     call(standard,'symbols',custom=False,compatible=False)
     default_symbols=standard/'configuration/global_symbols.properties'
+    call(standard,'baserow-bridge',custom=False,compatible=False)
+    original=default_symbols.read_bytes()
+    call(standard,'baserow-bridge',custom=False,compatible=False)
+    assert default_symbols.read_bytes()==original and default_symbols.stat().st_mode & 0o777==0o600
+
+    # Populate a retained workspace without needing any Secrets mounted on upgrade.
+    retained=root/'retained'; retained_conf=retained/'configuration'; retained_conf.mkdir(parents=True)
+    retained_props=retained_conf/'global_symbols.properties'
+    retained_props.write_text('fixture=café\n', encoding='utf-8')
+    call(retained,'baserow-bridge',custom=False,compatible=False)
+    stored=retained_props.read_bytes()
+    assert b'fixture=caf\\u00E9' in stored and bridge_key + b'=x' in stored
+    assert next(l for l in stored.splitlines() if l.startswith(bridge_key)) not in original
+    assert not (retained_conf/'engine.properties').exists() and not (retained_conf/'.chart-crypto-state').exists()
     # Independently recover the public library default via disassembly, without initializing the enum.
     javap=str(Path(args.java).with_name('javap')) if '/' in args.java else 'javap'
     metadata=subprocess.run([javap,'-c','-p','-classpath',classpath,
         'com.twinsoft.convertigo.engine.EnginePropertiesManager$PropertyName'],capture_output=True,text=True,check=True)
     lines=metadata.stdout.splitlines();index=next(i for i,l in enumerate(lines) if l.strip().endswith('// String crypto.passphrase'))
     expected_default=lines[index+1].split('// String ',1)[1].strip()
-    default_file=root/'library-default-private';default_file.write_text(expected_default);default_file.chmod(0o600)
-
-    p=subprocess.run([args.java,'-Xmx256m','--class-path',classpath,str(check),str(default_symbols),str(default_file),
-        str(inputs/'baserow-admin-password'),str(inputs/'billing-password')],capture_output=True,text=True)
+    p=subprocess.run([args.java,'-Xmx256m','--class-path',classpath,str(check),str(default_symbols),'-',
+        str(inputs/'baserow-admin-password'),str(inputs/'billing-password')],input=expected_default,capture_output=True,text=True)
     assert p.returncode==0,'Default-mode Crypto2 fixture round-trip failed'
     trace=subprocess.run([args.java,'-Xmx256m','-Xlog:class+init=info','--class-path',classpath,str(initializer),'symbols'],
         env=dict(os.environ,WORKSPACE=str(standard),INSTALLATION_CREDENTIALS_DIR=str(inputs),BOOTSTRAP_CUSTOM_PASSPHRASE='false'),capture_output=True,text=True)
@@ -193,4 +220,4 @@ if(!Files.readString(Path.of(a[3])).equals(Crypto2.decodeFromHexString(key,p.get
     call(missing,'prepare',custom=True,fail=True)
     assert not (missing/'configuration/engine.properties').exists()
 
-print('PASS real Crypto2 default/custom round-trips, explicit opt-in, missing Secret refusal and unchanged legacy workspaces')
+print('PASS Crypto2 default/custom round-trips, 32-byte bridge key, existing key preservation and retained workspace initialization')

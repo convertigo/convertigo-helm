@@ -34,6 +34,7 @@ Find below the values.yaml customization options :
 | image.pullPolicy                  | IfNotPresent           | Image pull policy. The hotfix and develop branches of this repository use `convertigo/convertigo-ci` with the tag of the branch and `Always`; published charts use the official image. |
 | image.jxmx                        | 1024                   | The Java memory size in MB for a worker pod. 1024 MB is recommended. Increase this value to handle more users per worker, but it will use more memory resources from the cluster. |
 | additionalJavaOpts                | []                     | Extra lines appended to `JAVA_OPTS`, allowing custom JVM flags or overrides for bundled properties. |
+| logs.stdoutFormat                 | text                   | Format of the engine logs on the pod standard output: `text` (the lines of `engine.log`), `json` (one JSON object per line, Convertigo 8.4.8+) or `json-ecs` (the same lines with the Elastic Common Schema field names). See [Logs, cache, and shared workspace](#logs-cache-and-shared-workspace). |
 | extraVolumes                      | []                     | Extra volumes mounted on the Convertigo pod, for example Redis TLS secrets. |
 | extraVolumeMounts                 | []                     | Extra volume mounts for the Convertigo container. |
 | extraContainers / extraInitContainers | []                 | Additional containers of the Convertigo pod, for example a Vault agent writing secrets to a shared volume. |
@@ -56,7 +57,7 @@ Find below the values.yaml customization options :
 | redis.auth.enabled                | true                   | Enable Redis AUTH for the embedded Redis. |
 | redis.auth.password | | Historical values remain accepted; managed Redis credentials use generated or existing Secrets. |
 | redis.auth.existingSecret         |                        | Existing secret holding the Redis password (key `redis.auth.existingSecretPasswordKey`, default `redis-password`), used instead of `redis.auth.password`. |
-| redis.auth.passwordFile           |                        | File holding the Redis password, provided in the Redis and Convertigo pods by your own volumes (for example a Vault agent). Used instead of `password` and `existingSecret`. |
+| redis.auth.passwordFile           |                        | File holding the Redis password, provided in the Redis and Convertigo pods by your own volumes (for example a Vault agent). Leading and trailing CR/LF are removed. Used instead of `password` and `existingSecret`. |
 | redis.tls.enabled                 | false                  | Enable TLS on the embedded Redis and configure Convertigo to connect with `rediss`. |
 | redis.tls.authClients             | true                   | Require client certificates on the embedded Redis when TLS is enabled. Set false for server-side TLS only. |
 | redis.tls.existingSecret          |                        | Secret mounted in both Redis and Convertigo pods for Redis TLS/mTLS certificates and Java stores. Empty: the files are provided at `redis.tls.mountPath` by your own volumes. |
@@ -77,9 +78,12 @@ Find below the values.yaml customization options :
 | ingress.enabled                   | true                   | Set to true if you want to deploy an ingress (recommended in most cases). |
 | ingress.className                 | nginx                  | Default is Nginx ingress. Ensure that an Nginx controller is deployed in your cluster. |
 | ingress.annotations               |                        | Nginx ingress annotations for handling sticky sessions. Convertigo workers need sticky sessions based on route cookies. Default `values.yaml` provides the correct setup. |
+| ingress.rootRedirectEnabled       | true                   | Redirect `/` to `rootRedirect` (302, ingress-nginx `app-root` annotation of the single ingress). |
+| rootRedirect                      | /convertigo/           | Path `/` redirects to, for the ingress and the Gateway API. It must start with `/`. |
 | gateway.enabled                   | false                  | Expose Convertigo through the Gateway API (HTTPRoute) instead of the ingress; requires `ingress.enabled=false`. See [Gateway API](#gateway-api). |
 | gateway.parentRefs                | []                     | Existing Gateway the routes attach to (name, namespace, sectionName). |
 | gateway.gatewayClassName          | empty                  | When set, the chart creates its own Gateway with HTTP and HTTPS listeners for this GatewayClass. |
+| gateway.nginxGatewayFabric.enabled | false                 | NGINX Gateway Fabric 2.6+ only: ClientSettingsPolicy and ProxySettingsPolicy for the route (body size `maxBodySize` 1025m, `bodyTimeout` 300s, `connectTimeout` 5s, `readTimeout` and `sendTimeout` 3600s). See [Gateway API](#gateway-api). |
 | tls.secretName                    | convertigo-tls         | TLS Secret of the ingress and of the Gateway created by the chart. |
 | tls.selfSigned                    | auto                   | Self-signed certificate generated in `tls.secretName` and kept across upgrades: `auto` for the Gateway created by the chart, `true` also for the ingress, `false` never. Never with a cert-manager issuer annotation or over your own Secret. |
 | resources                         | {}                     | Convertigo resources restriction. |
@@ -520,6 +524,8 @@ This avoids log/cache collisions between replicas and avoids accumulating stale 
 
 The chart also sets `LOG_STDOUT=true` and `LOG_FILE=true`: the engine logs reach the pod standard output, where the cluster log pipeline (Fluent Bit, Fluentd, Filebeat...) can collect them, and stay available in the **Logs** view of the administration console. The log line format, the multi-line rule (`^!` starts a record) and a Fluent Bit example are documented in the [Centralize the logs](https://doc.convertigo.com/documentation/latest/operating-guide/production-deployment-recommendations/#centralize-the-logs) section of the Operating Guide.
 
+With Convertigo 8.4.8+, `logs.stdoutFormat: json` sets `LOG_STDOUT_FORMAT=json`: each line of the standard output becomes one JSON object, with `time`, `level`, `logger`, `thread`, `message`, the whole stack trace in `exception`, the contextual parameters (`project`, `sequence`, `transaction`, `user`, `clientip`, `uid`...) as fields and `duration_ms` on the statistics line of each request. `logs.stdoutFormat: json-ecs` writes the same lines with the field names of the Elastic Common Schema (`@timestamp`, `log.level`, `log.logger`, `error.stack_trace`, `user.name`, `client.ip`, `event.duration` in nanoseconds, and `convertigo.*` for the other parameters). A collector then indexes the fields without a multi-line rule or a custom parser. `engine.log` and the **Logs** view keep the text format. The lines written before the logs are configured at startup and the Tomcat lines stay in text. The default `text` renders the same Deployment as before; `python3 tests/log-stdout-format.py` checks this rendering.
+
 Notes on probes:
 - The default readiness probe is an exec probe on the supervision endpoint: the pod is ready when it reports `convertigo.started=OK` and reports neither `convertigo.projects=KO` (the projects of its workspace are still being loaded at startup) nor `convertigo.session.store=KO` (Convertigo 8.4.7+; older images do not report these lines and only `convertigo.started` is checked).
 - The liveness probe only checks that the endpoint answers: an unreachable Redis never restarts the pod.
@@ -562,10 +568,15 @@ When the session mode resolves to `redis` (explicitly or via `auto`), sticky-ses
     nginx.ingress.kubernetes.io/session-cookie-secure: "false"
     nginx.ingress.kubernetes.io/session-cookie-path: "/convertigo"
     nginx.ingress.kubernetes.io/session-cookie-httponly: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: 500m
+    nginx.ingress.kubernetes.io/proxy-body-size: 1025m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 ```
+
+`proxy-body-size` is the size limit of the administration uploads (project archives and bundles), which Convertigo
+does not limit by default: 1 GiB of archives plus 1 MiB of multipart envelope. The read and send timeouts let a long administration operation or a long sequence
+answer. Every frontend in front of the ingress (load balancer, WAF, CDN, corporate reverse proxy) has its own size and
+time limits: see [Large files and timeouts](https://doc.convertigo.com/documentation/latest/operating-guide/large-files-and-timeouts/).
 
 ## Production deployment
 
@@ -635,6 +646,11 @@ The routes serve `publicAddr`, or `gateway.hostnames`; with `publicAddr: localho
 host name, and `publicUrl` must then give the browser origin, for example `https://localhost:8443` through
 `kubectl port-forward` to the Gateway service. `gateway.infrastructure` sets the labels and annotations of the load
 balancer created for the Gateway, and `gateway.timeouts` the route timeouts (1 hour, as the ingress).
+
+Request body size and timeouts depend on the controller. NGINX Gateway Fabric ignores the route timeouts and limits
+request bodies to 1m: with this controller (2.6 or later), set `gateway.nginxGatewayFabric.enabled=true` so that the
+chart attaches a ClientSettingsPolicy (1025m bodies, 300s between two reads of a body) and a ProxySettingsPolicy
+(5s to connect, 3600s between two reads or two writes) to its route. Do not enable it without the NGF policy CRDs.
 
 Several Convertigo replicas with Tomcat sessions need sticky sessions: set `gateway.sessionPersistence` (for example
 `{type: Cookie, sessionName: route}`, Gateway API experimental channel) or use Redis sessions.
@@ -805,6 +821,9 @@ Only the first installation generates a 48-character administrator Secret when `
 is empty. An upgrade reuses a generated Secret through lookup and never creates a replacement.
 Only the fresh-workspace init mounts the credential and writes its hash privately. Existing
 administrator credentials are never reset, even when an existing Secret is selected later.
+If that first init stops before completion (for example an application archive that fails its download
+or checksum), a chart upgrade cannot complete it: its init stops with an explicit error. Correct the
+values, then install the release again on new volumes.
 Retrieve initial credentials through your approved secret-management procedure, not application logs.
 Preserve the Secret along with workspace backups.
 
@@ -860,9 +879,9 @@ Historical values and Secret references remain accepted; no automatic credential
 Fresh workspace Context logging defaults to WARN. Project/motor logging improvements and any
 passphrase rotation are separate changes; the chart does not migrate existing encrypted data.
 
-Routine upgrades never generate or rotate credentials or change crypto.passphrase. Legacy component
-environments are preserved through lookup; encrypted workspace files are untouched. Productions
-will be reviewed individually rather than requiring an adoption step before a normal upgrade.
+Routine upgrades retain account credentials and crypto.passphrase. Legacy component environments
+are preserved through lookup. Production installations can be reviewed individually without a
+mandatory adoption step before a normal upgrade.
 See `tests/upgrade-credentials.py` for offline server-dry-run regression cases using synthetic data.
 
 ## Preparing an 8.4.8 upgrade
@@ -872,9 +891,20 @@ of a previously installed AwsMetering project and preservation of existing datab
 Changing nocodestudio.version selects the archive for a new workspace; it does not replace an
 existing C8oForms project or its local adaptations automatically.
 
-The current public default is C8oForms 2.1.23 from GitHub. `nocodestudio.archiveUrl` (default empty)
-can override the complete standalone-bundle URL for a private test build; it does not change the
-required tar layout. Keep private sources only in uncommitted overrides outside the repository.
+The default is the [public C8oForms 2.1.23 release](https://github.com/convertigo/C8oForms/releases/tag/2.1.23).
+To select another public release for a new workspace, set `nocodestudio.version`. The chart builds
+the GitHub URL for `c8oforms_standalone.tar.gz` from that tag.
+
+For a version that has no public release, use a temporary private values override with the complete
+HTTPS URL and SHA-256 of the matching standalone bundle. `archiveUrl` takes precedence over the
+public URL, and the same tar layout is required. Keep this override outside the repository.
+
+```yaml
+nocodestudio:
+  archiveUrl: "https://artifacts.example.invalid/c8oforms_standalone.tar.gz"
+  archiveSha256: "<64 hexadecimal characters>"
+```
+
 Any URL in public chart defaults/examples becomes public. Helm release data and rendered ConfigMaps
 also contain an override, so restrict their access and do not share rendered manifests.
 See [the source contract](../../docs/application-release-contract.md).
@@ -882,7 +912,16 @@ See [the source contract](../../docs/application-release-contract.md).
 A nonempty `nocodestudio.archiveSha256` must contain exactly 64 hexadecimal characters (either
 case); malformed values fail Helm rendering. On a fresh application download the init verifies
 the tar before extraction and stops on mismatch. Empty keeps the previous behavior. It does not
-reimport or revalidate applications in retained installations, nor change their projects or credentials.
+reimport or revalidate applications in retained installations.
+
+When No Code Studio is enabled, workspace setup creates the encrypted
+`BaserowIntegration.bridge.key.secret` global symbol if it is absent. This also covers retained
+workspaces and archives selected by URL. The stable 2.1.23 bundle does not use this symbol. The
+chart reads the workspace engine passphrase or uses the engine default. Startup and upgrades
+reuse the existing symbol, and replicas using the same workspace share it. Include the workspace
+configuration in backups. Keep the engine passphrase and symbol file location consistent across
+replicas. Installations that override either setting through JVM options should provision the
+symbol in their effective symbol file using their effective passphrase before using the bridge.
 
 The CouchDB uuid becomes stable on the first upgrade using this chart. Unless you explicitly preserve the old
 server uuid in `couchdb.uuid`, that first change can cause FullSync replication checkpoints to be rebuilt once.

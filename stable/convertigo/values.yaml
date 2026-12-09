@@ -242,8 +242,8 @@ tolerations: []
 affinity: {}
 
 # ====== Convertigo JVM customization =========================================================================
-# Appended to JAVA_OPTS, on upgrades too. Credentials already in the running JAVA_OPTS (password, passphrase...)
-# keep their value: see "JAVA_OPTS on upgrade" in the README.
+# Appended to JAVA_OPTS, on upgrades too. A credential option (password, passphrase...) left out keeps its value
+# in the running JAVA_OPTS: see "JAVA_OPTS on upgrade" in the README.
 additionalJavaOpts: []
 extraVolumes: []
 extraVolumeMounts: []

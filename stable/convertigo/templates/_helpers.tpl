@@ -244,14 +244,27 @@ Environment variables giving the embedded Redis password to a container (REDIS_P
 
 {{/*
 Embedded Redis password given as a value: the one the running Redis was started with, else redis.auth.password.
+A different non-empty redis.auth.password stops the rendering: the running Redis keeps its own password.
 */}}
 {{- define "convertigo.redisPasswordValue" -}}
 {{- $password := toString (default "" .Values.redis.auth.password) -}}
 {{- $prior := include "convertigo.previousEnvironment" (list . "-redis") | fromJson -}}
 {{- range $entry := $prior.env -}}
-  {{- if and (eq $entry.name "REDIS_PASSWORD") (not $entry.valueFrom) -}}{{- $password = toString (default "" $entry.value) -}}{{- end -}}
+  {{- if and (eq $entry.name "REDIS_PASSWORD") (not $entry.valueFrom) -}}
+    {{- $running := toString (default "" $entry.value) -}}
+    {{- if and $password (ne $password $running) -}}
+      {{- fail (include "convertigo.establishedPasswordError" (list "convertigo.engine.session.redis.password" "redis.auth.password" "Redis")) -}}
+    {{- end -}}
+    {{- $password = $running -}}
+  {{- end -}}
 {{- end -}}
 {{- $password -}}
+{{- end }}
+
+{{/* Error of a value that would change a password established in an embedded server. Never shows a value. */}}
+{{- define "convertigo.establishedPasswordError" -}}
+{{- $option := index . 0 -}}{{- $key := index . 1 -}}{{- $server := index . 2 -}}
+{{- printf "JAVA_OPTS option %s: %s gives a password other than the running one. The values do not change this password, the embedded %s keeps its own: leave %s empty, or give the running password, to keep it. To change it, see \"Changing an established password\" in the chart README." $option $key $server $key -}}
 {{- end }}
 
 {{/* Read a password file, stripping CR and LF only at its edges. */}}
@@ -283,9 +296,9 @@ Resolve embedded Redis TLS mount path.
 {{- end }}
 
 {{/*
-Compose JAVA_OPTS for the main Convertigo container.
+Options composed by the chart for the main Convertigo container, before additionalJavaOpts.
 */}}
-{{- define "convertigo.javaOpts" -}}
+{{- define "convertigo.chartJavaOpts" -}}
 {{- $ctx := . -}}
 {{- $timescaleJdbc := printf "jdbc:postgresql://%s-timescaledb/%s" (include "convertigo.fullname" $ctx) $ctx.Values.timescaledb.billing_database -}}
 {{- $opts := list
@@ -471,19 +484,20 @@ Compose JAVA_OPTS for the main Convertigo container.
 {{- if $ctx.Values.sharedWorkspaceSync.enabled }}
   {{- $opts = append $opts "-Dconvertigo.engine.session.shared_workspace.sync.enabled=true" }}
 {{- end }}
-{{- $extraOpts := (default (list) $ctx.Values.additionalJavaOpts) -}}
-{{- range $extra := $extraOpts }}
-  {{- if $extra }}
-    {{- $opts = append $opts $extra }}
-  {{- end }}
-{{- end }}
 {{- join " " $opts -}}
 {{- end }}
 
+{{/* Non-empty additionalJavaOpts entries, as a JSON list. */}}
+{{- define "convertigo.additionalJavaOpts" -}}
+{{- $extra := list -}}
+{{- range $entry := default list .Values.additionalJavaOpts -}}{{- if $entry -}}{{- $extra = append $extra (toString $entry) -}}{{- end -}}{{- end -}}
+{{- toJson $extra -}}
+{{- end }}
+
 {{/*
-Name of a JAVA_OPTS option holding an established credential, else empty: a -D option whose name contains
-password, passphrase, secret, token, credential, username or apikey, outside the session store options
-(convertigo.engine.session.redis.*, which follow the store selected by the values).
+Name of a JAVA_OPTS credential option, else empty: a -D option whose name contains password, passphrase, secret,
+token, credential, username or apikey, outside the session store options (convertigo.engine.session.redis.*,
+which follow the store selected by the values).
 */}}
 {{- define "convertigo.javaOptCredential" -}}
 {{- if hasPrefix "-D" . -}}
@@ -496,21 +510,26 @@ password, passphrase, secret, token, credential, username or apikey, outside the
 
 {{/*
 JAVA_OPTS of the Convertigo container, as JSON: "value", and "kept", the names (never the values) of the credential
-options taken from the running Deployment instead of the values. Always composed from the values
-(convertigo.javaOpts). On an existing installation, each credential option of the running JAVA_OPTS
-(convertigo.javaOptCredential) keeps its running value, also when the values no longer give it: CouchDB and
-billing database accounts of releases predating generated Secrets, passwords or crypto.passphrase passed in
-additionalJavaOpts, or added by hand. Every other option follows the values, including a manual change.
+options taken from the running Deployment instead of the values. Composed from the values (convertigo.chartJavaOpts,
+then additionalJavaOpts). On an existing installation, a credential option of the running JAVA_OPTS
+(convertigo.javaOptCredential) keeps its running value when the values do not give it, or give it empty. Exceptions,
+for the options composed by the chart for its embedded databases:
+- the CouchDB and billing database accounts keep their running value;
+- their passwords (releases predating generated Secrets) stop the rendering when the values give another one.
+Every other option follows the values, including a manual change of the running JAVA_OPTS.
 */}}
 {{- define "convertigo.javaOptsEnvironment" -}}
-{{- $computed := include "convertigo.javaOpts" . -}}
-{{- $result := dict "value" $computed "kept" (list) -}}
+{{- $chart := include "convertigo.chartJavaOpts" . -}}
+{{- $extra := include "convertigo.additionalJavaOpts" . | fromJsonArray -}}
+{{- $result := dict "value" (join " " (prepend $extra $chart)) "kept" (list) -}}
 {{- $prior := include "convertigo.previousEnvironment" (list . "-convertigo") | fromJson -}}
 {{- $live := "" -}}{{- $found := false -}}
 {{- range $entry := $prior.env -}}
   {{- if eq $entry.name "JAVA_OPTS" -}}{{- $live = toString (default "" $entry.value) -}}{{- $found = true -}}{{- end -}}
 {{- end -}}
 {{- if $found -}}
+  {{- $accounts := list "convertigo.engine.fullsync.couch.username" "convertigo.engine.billing.persistence.jdbc.username" -}}
+  {{- $passwords := dict "convertigo.engine.fullsync.couch.password" (list "couchdb.password" "CouchDB") "convertigo.engine.billing.persistence.jdbc.password" (list "timescaledb.password" "TimescaleDB") -}}
   {{- $running := dict -}}{{- $names := list -}}{{- $liveTokens := list -}}
   {{- range $token := regexSplit "[[:space:]]+" (trim $live) -1 -}}
     {{- if $token -}}{{- $liveTokens = append $liveTokens $token -}}{{- end -}}
@@ -520,32 +539,45 @@ additionalJavaOpts, or added by hand. Every other option follows the values, inc
       {{- $_ := set $running $name (append (get $running $name | default list) $token) -}}
     {{- end -}}
   {{- end -}}
-  {{- $tokens := list -}}{{- $wanted := dict -}}
-  {{- range $token := regexSplit "[[:space:]]+" (trim $computed) -1 -}}
-    {{- if $token -}}
-      {{- $tokens = append $tokens $token -}}
-      {{- $name := include "convertigo.javaOptCredential" $token -}}
-      {{- if $name -}}{{- $_ := set $wanted $name (add1 (get $wanted $name | default 0)) -}}{{- end -}}
+  {{- /* The options of the values, each with its origin: the chart or additionalJavaOpts. */ -}}
+  {{- $tokens := list -}}
+  {{- range $token := regexSplit "[[:space:]]+" (trim $chart) -1 -}}
+    {{- if $token -}}{{- $tokens = append $tokens (dict "token" $token "chart" true) -}}{{- end -}}
+  {{- end -}}
+  {{- range $entry := $extra -}}
+    {{- range $token := regexSplit "[[:space:]]+" (trim $entry) -1 -}}
+      {{- if $token -}}{{- $tokens = append $tokens (dict "token" $token "chart" false) -}}{{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- $opts := list -}}{{- $used := dict -}}{{- $kept := list -}}
-  {{- range $token := $tokens -}}
+  {{- $opts := list -}}{{- $count := dict -}}{{- $kept := list -}}
+  {{- range $option := $tokens -}}
+    {{- $token := $option.token -}}
     {{- $name := include "convertigo.javaOptCredential" $token -}}
-    {{- if and $name (hasKey $running $name) -}}
-      {{- $candidates := get $running $name -}}
-      {{- $i := int (get $used $name | default 0) -}}
-      {{- $_ := set $used $name (add1 $i) -}}
-      {{- /* Same occurrences: same positions. Otherwise the JVM keeps the last one: the running value. */ -}}
-      {{- $replacement := last $candidates -}}
-      {{- if eq (len $candidates) (int (get $wanted $name)) -}}{{- $replacement = index $candidates $i -}}{{- end -}}
-      {{- if ne $replacement $token -}}{{- $kept = append $kept $name -}}{{- end -}}
-      {{- $opts = append $opts $replacement -}}
-    {{- else -}}
-      {{- $opts = append $opts $token -}}
+    {{- $chosen := $token -}}
+    {{- if $name -}}
+      {{- /* The i-th occurrence of an option in the values stands for its i-th occurrence in the running value. */ -}}
+      {{- $i := int (get $count $name | default 0) -}}
+      {{- $_ := set $count $name (add1 $i) -}}
+      {{- $candidates := get $running $name | default list -}}
+      {{- if lt $i (len $candidates) -}}
+        {{- $current := index $candidates $i -}}
+        {{- $given := regexReplaceAll "^[^=]*=?" $token "" -}}
+        {{- if and $option.chart (has $name $accounts) -}}
+          {{- $chosen = $current -}}
+        {{- else if and $option.chart (hasKey $passwords $name) $given (ne $token $current) -}}
+          {{- $source := get $passwords $name -}}
+          {{- fail (include "convertigo.establishedPasswordError" (list $name (index $source 0) (index $source 1))) -}}
+        {{- else if not $given -}}
+          {{- $chosen = $current -}}
+        {{- end -}}
+        {{- if ne $chosen $token -}}{{- $kept = append $kept $name -}}{{- end -}}
+      {{- end -}}
     {{- end -}}
+    {{- $opts = append $opts $chosen -}}
   {{- end -}}
+  {{- /* Credentials the values do not give at all: kept. */ -}}
   {{- range $name := $names -}}
-    {{- if not (hasKey $used $name) -}}
+    {{- if not (hasKey $count $name) -}}
       {{- $opts = concat $opts (get $running $name) -}}
       {{- $kept = append $kept $name -}}
     {{- end -}}

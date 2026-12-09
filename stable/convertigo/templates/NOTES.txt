@@ -39,7 +39,7 @@ Keep credential Secrets with their persistent data. Existing productions need a 
 case-by-case plan for any future credential change.
 
 {{ with (include "convertigo.javaOptsEnvironment" . | fromJson).kept -}}
-JAVA_OPTS follows the values, except these credentials kept from the running Convertigo Deployment:
+JAVA_OPTS follows the values. These credentials keep their value from the running Convertigo Deployment:
 {{ join ", " . }}. See "JAVA_OPTS on upgrade" in the chart README.
 
 {{ end -}}

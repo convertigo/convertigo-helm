@@ -181,6 +181,13 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
             del API.objects[path_for(secret)]
         return result['info'].get('notes', '')
 
+    def refused(values):
+        """Error of an upgrade rendering that must stop."""
+        p = subprocess.run(['helm', 'template', NAME, str(CHART), '-n', NS, '-f', values_file(values), '--is-upgrade',
+                            '--dry-run=server', '--disable-openapi-validation'], env=environ, capture_output=True, text=True)
+        assert p.returncode, 'Rendering accepted another password for an embedded server'
+        return p.stdout + p.stderr
+
     def workloads(ds):
         return {(d['kind'], d['metadata']['name']): [c.get('env', []) for c in d['spec']['template']['spec']['containers']]
                 for d in ds if d['kind'] in ['Deployment', 'StatefulSet']}
@@ -218,7 +225,7 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
         for values in [{}, embedded, external_sentinel, {'redis': {'enabled': True, 'sentinel': {'enabled': True}}},
                        {'redis': {'enabled': True, 'auth': {'enabled': False}}, 'sharedWorkspaceSync': {'enabled': True}}]:
             unchanged(values)
-            assert notes(values).find('JAVA_OPTS follows the values') < 0, 'Credentials reported without changes'
+            assert notes(values).find('These credentials keep their value') < 0, 'Credentials reported without changes'
         print('PASS upgrade without value changes: every container environment unchanged, no credential reported')
 
         # Upgrade with additionalJavaOpts changed: applied, where 8.4.8 kept the running JAVA_OPTS.
@@ -263,17 +270,37 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
         assert option(opts, 'convertigo.engine.session.redis.readiness.grace') == ['90']
         print('PASS upgrade with sessionStore.redis changed: new store and settings applied, no stale password')
 
-        # Upgrade keeping passwords of the running JAVA_OPTS: values without them, or with other ones.
+        # Credentials given by the values apply: rotation in additionalJavaOpts, external database included.
+        install(embedded)
+        rotated = deep(embedded)
+        new_passphrase, new_admin = secrets.token_hex(24), secrets.token_hex(24)
+        rotated['additionalJavaOpts'] = ['-Dconvertigo.engine.crypto.passphrase=' + new_passphrase,
+                                         '-Dconvertigo.engine.admin.password=' + new_admin]
+        opts = java_opts(render(rotated, True))
+        assert option(opts, 'convertigo.engine.crypto.passphrase') == [new_passphrase], 'Passphrase rotation ignored'
+        assert option(opts, 'convertigo.engine.admin.password') == [new_admin], 'Password rotation ignored'
+        assert 'These credentials keep their value' not in notes(rotated)
+        database = lambda user, password: {'additionalJavaOpts': [
+            '-Dconvertigo.engine.billing.persistence.jdbc.username=' + user,
+            '-Dconvertigo.engine.billing.persistence.jdbc.password=' + password,
+            '-Dconvertigo.engine.billing.persistence.jdbc.url=jdbc:postgresql://billing.fixture/billing']}
+        external_password, rotated_password = secrets.token_hex(24), secrets.token_hex(24)
+        install(database('billing_one', external_password))
+        opts = java_opts(render(database('billing_two', rotated_password), True))
+        assert option(opts, 'convertigo.engine.billing.persistence.jdbc.username') == ['postgres', 'billing_two']
+        assert option(opts, 'convertigo.engine.billing.persistence.jdbc.password') == [rotated_password]
+        print('PASS credentials given by the values applied: rotation in additionalJavaOpts, external database')
+
+        # Credentials the values do not give, or give empty, keep their running value.
         for configuration in [{'redis': {'enabled': True}},
-                              {'redis': {'enabled': True}, 'additionalJavaOpts': [
-                                  '-Dconvertigo.engine.crypto.passphrase=' + secrets.token_hex(24)]}]:
+                              {'redis': {'enabled': True}, 'additionalJavaOpts': ['-Dconvertigo.engine.admin.password=']}]:
             install(embedded)
             opts = java_opts(render(configuration, True))
             assert option(opts, 'convertigo.engine.crypto.passphrase') == [passphrase], 'Passphrase not kept'
             assert option(opts, 'convertigo.engine.admin.password') == [admin], 'Password not kept'
             assert option(opts, 'convertigo.engine.fixture.flag') == [] and '-Xss2m' not in opts
             text = notes(configuration)
-            assert 'convertigo.engine.crypto.passphrase, convertigo.engine.admin.password' in text
+            assert 'convertigo.engine.admin.password' in text and 'convertigo.engine.crypto.passphrase' in text
             assert passphrase not in text and admin not in text, 'NOTES.txt shows a credential value'
         # A manual change of the running JAVA_OPTS: its credential stays, its other options follow the values.
         install(embedded)
@@ -286,7 +313,12 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
         assert option(opts, 'convertigo.engine.fixture.manual') == []
         assert option(opts, 'convertigo.engine.fixture.manual.password') == [manual_password]
         assert 'convertigo.engine.fixture.manual.password' in notes(embedded)
-        print('PASS upgrade keeps passwords of the running JAVA_OPTS, reports their names only, drops manual options')
+        # The billing database account composed by the chart keeps its running value.
+        install({})
+        opts = java_opts(render({'timescaledb': {'user': 'another_user'}}, True))
+        assert option(opts, 'convertigo.engine.billing.persistence.jdbc.username') == ['postgres']
+        assert 'convertigo.engine.billing.persistence.jdbc.username' in notes({'timescaledb': {'user': 'another_user'}})
+        print('PASS credentials absent or empty in the values kept, names reported only; manual options dropped')
 
         # Release installed by 8.4.7: CouchDB, billing and embedded Redis passwords composed into JAVA_OPTS.
         legacy = {'publicAddr': 'fixture.invalid', 'additionalJavaOpts': extra,
@@ -311,7 +343,32 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
         position = lambda opts, name: next(i for i, o in enumerate(opts) if o.startswith('-D' + name + '='))
         assert position(before, names[1]) < position(before, 'convertigo.engine.billing.persistence.jdbc.url')
         assert position(after, names[1]) > position(after, 'convertigo.engine.billing.persistence.jdbc.url')
-        print('PASS release of 8.4.7: CouchDB, billing, Redis and additionalJavaOpts credentials kept, rest applied')
+        # Values giving passwords: the running ones apply, a rotation in additionalJavaOpts too; accounts are kept.
+        given = deep(legacy)
+        given['couchdb']['admin'] = 'another_admin'
+        given['additionalJavaOpts'] = ['-Dconvertigo.engine.admin.password=' + new_admin]
+        after = java_opts(render(given, True))
+        assert all(option(after, n) == option(before, n) for n in names[:5]), 'Established credential changed'
+        assert option(after, 'convertigo.engine.admin.password') == [new_admin], 'Password rotation ignored'
+        assert option(after, 'convertigo.engine.crypto.passphrase') == [passphrase]
+        # Another password for an embedded server stops the rendering, naming the option without any value.
+        for key, field, value_name in [('couchdb', 'password', names[1]), ('timescaledb', 'password', names[3]),
+                                       ('redis', 'auth', 'convertigo.engine.session.redis.password')]:
+            changed = deep(legacy)
+            if key == 'redis':
+                changed['redis']['auth']['password'] = secrets.token_hex(24)
+                source = 'redis.auth.password'
+            else:
+                changed[key][field] = secrets.token_hex(24)
+                source = key + '.' + field
+            error = refused(changed)
+            assert value_name in error and source in error, 'The error does not name the option'
+            assert 'do not change this password' in error and 'Changing an established password' in error
+            secrets_given = [legacy['couchdb']['password'], legacy['timescaledb']['password'],
+                             legacy['redis']['auth']['password'], changed['couchdb']['password'],
+                             changed['timescaledb']['password'], changed['redis']['auth']['password']]
+            assert not any(v in error for v in secrets_given), 'The error shows a password'
+        print('PASS release of 8.4.7: established passwords kept or refused when changed, accounts kept, rest applied')
         assert API.writes == 0, 'Fixture API was mutated'
     finally:
         server.shutdown()

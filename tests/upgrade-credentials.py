@@ -140,7 +140,9 @@ with tempfile.TemporaryDirectory(prefix='helm-upgrade-credentials-') as tmp:
                 if obj['kind'] in KIND: API.objects[path_for(obj)]=obj
             release={'name':NAME,'namespace':NS,'version':1,
                      'info':{'status':'deployed','description':'Synthetic 8.4.7 fixture'},
-                     'chart':{'metadata':yaml.safe_load((old/'Chart.yaml').read_text()),'values':oldvalues},
+                     # Minimal saved values leave the passwords to the defaults of the old chart, which
+                     # --reuse-values gives back: here, the synthetic passwords of the installation.
+                     'chart':{'metadata':yaml.safe_load((old/'Chart.yaml').read_text()),'values':values if minimal_config else oldvalues},
                      'config':({'publicAddr':'fixture.invalid','redis':{'enabled':True,'auth':{'enabled':redis_auth}}} if minimal_config else values),'manifest':baseline}
             data=base64.b64encode(gzip.compress(json.dumps(release).encode())).decode()
             secret={'apiVersion':'v1','kind':'Secret','metadata':{'name':'sh.helm.release.v1.'+NAME+'.v1','namespace':NS,

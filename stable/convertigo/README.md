@@ -33,7 +33,7 @@ Find below the values.yaml customization options :
 | image.tag                         |                        | The Docker image tag. Customize if you want to use a specific version. Default is the Chart app version. |
 | image.pullPolicy                  | IfNotPresent           | Image pull policy. The hotfix and develop branches of this repository use `convertigo/convertigo-ci` with the tag of the branch and `Always`; published charts use the official image. |
 | image.jxmx                        | 1024                   | The Java memory size in MB for a worker pod. 1024 MB is recommended. Increase this value to handle more users per worker, but it will use more memory resources from the cluster. |
-| additionalJavaOpts                | []                     | Extra lines appended to `JAVA_OPTS`, allowing custom JVM flags or overrides for bundled properties. Applied on upgrades too, except credentials already set: see [JAVA_OPTS on upgrade](#java_opts-on-upgrade). |
+| additionalJavaOpts                | []                     | Extra lines appended to `JAVA_OPTS`, allowing custom JVM flags or overrides for bundled properties. Applied on upgrades too; a credential left out keeps its running value: see [JAVA_OPTS on upgrade](#java_opts-on-upgrade). |
 | logs.stdoutFormat                 | text                   | Format of the engine logs on the pod standard output: `text` (the lines of `engine.log`), `json` (one JSON object per line, Convertigo 8.4.8+) or `json-ecs` (the same lines with the Elastic Common Schema field names). See [Logs, cache, and shared workspace](#logs-cache-and-shared-workspace). |
 | extraVolumes                      | []                     | Extra volumes mounted on the Convertigo pod, for example Redis TLS secrets. |
 | extraVolumeMounts                 | []                     | Extra volume mounts for the Convertigo container. |
@@ -889,26 +889,47 @@ installation: `additionalJavaOpts`, `sessionStore.*`, `redis.*`, `sharedWorkspac
 database settings. Up to chart 8.4.8, an upgrade copied the `JAVA_OPTS` of the running Deployment as is
 and ignored these values.
 
-On an upgrade, credentials already in the running `JAVA_OPTS` keep their value: every `-D` option whose
-name contains `password`, `passphrase`, `secret`, `token`, `credential`, `username` or `apikey`. For
-example, the CouchDB and billing database accounts of releases installed before 8.4.8, or a
-`crypto.passphrase` or administrator password passed in `additionalJavaOpts`. Such an option is kept
-even when the values no longer give it or give another value. The notes printed by `helm upgrade` name
-these options, never their values. Changing one is a separate operation, like the rotation of any
-established credential.
+Credentials are the `-D` options whose name contains `password`, `passphrase`, `secret`, `token`,
+`credential`, `username` or `apikey`. A credential given by the values applies, a rotation included, for
+example a `crypto.passphrase`, an administrator password or the account of an external database passed in
+`additionalJavaOpts`. A credential the values do not give, or give empty, keeps its value in the running
+`JAVA_OPTS`. The notes printed by `helm upgrade` name the credentials kept this way, never their values.
 
-The session store options, `convertigo.engine.session.redis.*`, are the exception: they follow the store
-selected by the values, password included, so that a change of store or of the password of an external
-Redis applies. With the embedded Redis, the password is the one the running Redis was started with.
+The options the chart composes for its embedded databases are the exception:
 
-A manual change of the running `JAVA_OPTS` (`kubectl patch`, `kubectl edit`) lasts until the next
-upgrade. Its options are then replaced by those of the values, except its credentials, which are kept as
-above: report such a change in the values first. When the values give the same options as the running
-`JAVA_OPTS`, in any order, the running value is kept as is and no pod is restarted.
+- the CouchDB and billing database accounts (`couchdb.admin`, `timescaledb.user`) keep their running value;
+- the CouchDB and billing database passwords of releases installed before 8.4.8 (`couchdb.password`,
+  `timescaledb.password`), and the embedded Redis password given as `redis.auth.password`, keep their
+  running value when the values leave them empty. Another password stops the rendering: the database
+  keeps its own password, the values cannot change it.
 
-Before the first upgrade with this chart, compare the `JAVA_OPTS` of a server-side render
-(`helm upgrade --dry-run=server`) with the running one: values changed since the installation and ignored
-until now are applied by that upgrade. See `tests/java-opts-upgrade.py` for offline regression cases.
+The session store options, `convertigo.engine.session.redis.*`, follow the store selected by the values,
+password included: a previous password is never sent to a new store. With the embedded Redis, the password
+is the one the running Redis was started with.
+
+A manual change of the running `JAVA_OPTS` (`kubectl patch`, `kubectl edit`) lasts until the next upgrade.
+Its options are then replaced by those of the values, except credentials the values do not give: report
+such a change in the values first. When the values give the same options as the running `JAVA_OPTS`, in
+any order, the running value is kept as is and no pod is restarted.
+
+See `tests/java-opts-upgrade.py` for offline regression cases.
+
+### Changing an established password
+
+The values do not change the password of an embedded database (CouchDB, TimescaleDB, Redis) set at
+installation: the database keeps its own, and the chart keeps the environment of its Deployment. Changing
+one is a planned operation, with a backup: change it in the database, then in the environment of the
+database Deployment and in the `JAVA_OPTS` of the Convertigo Deployment, then give the new password in the
+values, or leave it empty. Releases installed with generated Secrets keep these passwords in their Secrets:
+see [installation credentials](../../docs/installation-credentials.md).
+
+## Preparing an 8.4.9 upgrade
+
+Read [the 8.4.9 upgrade notes](../../docs/upgrading-849.md). The first upgrade with this chart applies in
+one go every value ignored since the installation or the 8.4.8 upgrade (`additionalJavaOpts`,
+`sessionStore.*`, `redis.*`), and restarts the Convertigo pods when `JAVA_OPTS` changes. Report in the
+values any option added by hand to the running Deployment, then compare the `JAVA_OPTS` of a server-side
+render with the running one before upgrading.
 
 ## Preparing an 8.4.8 upgrade
 

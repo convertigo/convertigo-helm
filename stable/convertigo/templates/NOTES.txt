@@ -38,6 +38,11 @@ remain accepted; no automatic credential adoption or account initialization runs
 Keep credential Secrets with their persistent data. Existing productions need a separately approved,
 case-by-case plan for any future credential change.
 
+{{ with (include "convertigo.javaOptsEnvironment" . | fromJson).kept -}}
+JAVA_OPTS follows the values, except these credentials kept from the running Convertigo Deployment:
+{{ join ", " . }}. See "JAVA_OPTS on upgrade" in the chart README.
+
+{{ end -}}
 The engine default passphrase is retained by default, including on first installation. No phrase is
 generated. A custom phrase requires crypto.passphrase or crypto.existingSecret explicitly.
 {{- if and (not (include "convertigo.existingInstallation" .)) (include "convertigo.customPassphrase" .) (not (.Values.crypto | default dict).engineCompatibilityConfirmed) }}

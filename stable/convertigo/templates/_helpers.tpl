@@ -242,6 +242,18 @@ Environment variables giving the embedded Redis password to a container (REDIS_P
 {{- end -}}
 {{- end }}
 
+{{/*
+Embedded Redis password given as a value: the one the running Redis was started with, else redis.auth.password.
+*/}}
+{{- define "convertigo.redisPasswordValue" -}}
+{{- $password := toString (default "" .Values.redis.auth.password) -}}
+{{- $prior := include "convertigo.previousEnvironment" (list . "-redis") | fromJson -}}
+{{- range $entry := $prior.env -}}
+  {{- if and (eq $entry.name "REDIS_PASSWORD") (not $entry.valueFrom) -}}{{- $password = toString (default "" $entry.value) -}}{{- end -}}
+{{- end -}}
+{{- $password -}}
+{{- end }}
+
 {{/* Read a password file, stripping CR and LF only at its edges. */}}
 {{- define "convertigo.redisReadPasswordFile" -}}
 $(LC_ALL=C awk '{ password = password separator $0; separator = "\n" } END { sub(/^[\r\n]+/, "", password); sub(/[\r\n]+$/, "", password); printf "%s", password }' "$REDIS_PASSWORD_FILE")
@@ -377,8 +389,7 @@ Compose JAVA_OPTS for the main Convertigo container.
     {{- end }}
     {{- $passwordSource := include "convertigo.redisPasswordSource" $ctx -}}
     {{- if eq $passwordSource "value" }}
-      {{- $opts = append $opts (printf "-Dconvertigo.engine.session.redis.password=%s" $ctx.Values.redis.auth.password) }}
-
+      {{- $opts = append $opts (printf "-Dconvertigo.engine.session.redis.password=%s" (include "convertigo.redisPasswordValue" $ctx)) }}
     {{- else if and (eq $passwordSource "secret") (include "convertigo.legacyCredentials" $ctx) }}
       {{- $opts = append $opts "-Dconvertigo.engine.session.redis.password=$(REDIS_PASSWORD)" }}
     {{- end }}
@@ -467,6 +478,84 @@ Compose JAVA_OPTS for the main Convertigo container.
   {{- end }}
 {{- end }}
 {{- join " " $opts -}}
+{{- end }}
+
+{{/*
+Name of a JAVA_OPTS option holding an established credential, else empty: a -D option whose name contains
+password, passphrase, secret, token, credential, username or apikey, outside the session store options
+(convertigo.engine.session.redis.*, which follow the store selected by the values).
+*/}}
+{{- define "convertigo.javaOptCredential" -}}
+{{- if hasPrefix "-D" . -}}
+  {{- $name := first (splitList "=" (trimPrefix "-D" .)) -}}
+  {{- if and (regexMatch "(?i)(passw|passphrase|secret|token|credential|username|api[._-]?key)" $name) (not (hasPrefix "convertigo.engine.session.redis." $name)) -}}
+    {{- $name -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+JAVA_OPTS of the Convertigo container, as JSON: "value", and "kept", the names (never the values) of the credential
+options taken from the running Deployment instead of the values. Always composed from the values
+(convertigo.javaOpts). On an existing installation, each credential option of the running JAVA_OPTS
+(convertigo.javaOptCredential) keeps its running value, also when the values no longer give it: CouchDB and
+billing database accounts of releases predating generated Secrets, passwords or crypto.passphrase passed in
+additionalJavaOpts, or added by hand. Every other option follows the values, including a manual change.
+*/}}
+{{- define "convertigo.javaOptsEnvironment" -}}
+{{- $computed := include "convertigo.javaOpts" . -}}
+{{- $result := dict "value" $computed "kept" (list) -}}
+{{- $prior := include "convertigo.previousEnvironment" (list . "-convertigo") | fromJson -}}
+{{- $live := "" -}}{{- $found := false -}}
+{{- range $entry := $prior.env -}}
+  {{- if eq $entry.name "JAVA_OPTS" -}}{{- $live = toString (default "" $entry.value) -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- if $found -}}
+  {{- $running := dict -}}{{- $names := list -}}{{- $liveTokens := list -}}
+  {{- range $token := regexSplit "[[:space:]]+" (trim $live) -1 -}}
+    {{- if $token -}}{{- $liveTokens = append $liveTokens $token -}}{{- end -}}
+    {{- $name := include "convertigo.javaOptCredential" $token -}}
+    {{- if $name -}}
+      {{- if not (hasKey $running $name) -}}{{- $names = append $names $name -}}{{- end -}}
+      {{- $_ := set $running $name (append (get $running $name | default list) $token) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $tokens := list -}}{{- $wanted := dict -}}
+  {{- range $token := regexSplit "[[:space:]]+" (trim $computed) -1 -}}
+    {{- if $token -}}
+      {{- $tokens = append $tokens $token -}}
+      {{- $name := include "convertigo.javaOptCredential" $token -}}
+      {{- if $name -}}{{- $_ := set $wanted $name (add1 (get $wanted $name | default 0)) -}}{{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $opts := list -}}{{- $used := dict -}}{{- $kept := list -}}
+  {{- range $token := $tokens -}}
+    {{- $name := include "convertigo.javaOptCredential" $token -}}
+    {{- if and $name (hasKey $running $name) -}}
+      {{- $candidates := get $running $name -}}
+      {{- $i := int (get $used $name | default 0) -}}
+      {{- $_ := set $used $name (add1 $i) -}}
+      {{- /* Same occurrences: same positions. Otherwise the JVM keeps the last one: the running value. */ -}}
+      {{- $replacement := last $candidates -}}
+      {{- if eq (len $candidates) (int (get $wanted $name)) -}}{{- $replacement = index $candidates $i -}}{{- end -}}
+      {{- if ne $replacement $token -}}{{- $kept = append $kept $name -}}{{- end -}}
+      {{- $opts = append $opts $replacement -}}
+    {{- else -}}
+      {{- $opts = append $opts $token -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $name := $names -}}
+    {{- if not (hasKey $used $name) -}}
+      {{- $opts = concat $opts (get $running $name) -}}
+      {{- $kept = append $kept $name -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $value := join " " $opts -}}
+  {{- /* The same options in another order (releases installed before 8.4.8): the running value, no rollout. */ -}}
+  {{- if eq (toJson (sortAlpha $opts)) (toJson (sortAlpha $liveTokens)) -}}{{- $value = $live -}}{{- end -}}
+  {{- $result = dict "value" $value "kept" (uniq $kept) -}}
+{{- end -}}
+{{- toJson $result -}}
 {{- end }}
 
 {{/* Admin credentials are mounted only in the workspace init container. */}}
@@ -580,7 +669,7 @@ including default values not present in the release's user-supplied values. */}}
 {{- end -}}
 
 {{/* Preserve established account/connection entries while allowing unrelated settings to evolve.
-JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary JVM arguments. */}}
+JAVA_OPTS follows the values except its established credentials: see convertigo.javaOptsEnvironment. */}}
 {{- define "convertigo.componentEnvironment" -}}
 {{- $ctx := index . 0 -}}{{- $suffix := index . 1 -}}{{- $current := index . 2 | fromYamlArray -}}
 {{- range $entry := $current -}}
@@ -610,11 +699,7 @@ JAVA_OPTS is atomic because historical credentials can be embedded in arbitrary 
 
 {{- define "convertigo.defaultEnvironment_convertigo" -}}
 {{- $embeddedRedis := and (eq (include "convertigo.sessionStoreMode" .) "redis") .Values.redis.enabled -}}
-{{- $prior := include "convertigo.previousEnvironment" (list . "-convertigo") | fromJson -}}
-{{- $javaOpts := "" -}}
-{{- if $prior.found -}}
-  {{- range $prior.env -}}{{- if eq .name "JAVA_OPTS" -}}{{- $javaOpts = .value -}}{{- end -}}{{- end -}}
-{{- else -}}{{- $javaOpts = include "convertigo.javaOpts" . -}}{{- end -}}
+{{- $javaOpts := (include "convertigo.javaOptsEnvironment" . | fromJson).value -}}
 {{- /* The engine command reads a Redis password file through REDIS_PASSWORD_FILE, also on a fresh installation. */ -}}
 {{- if and $embeddedRedis (or (include "convertigo.legacyCredentials" .) (eq (include "convertigo.redisPasswordSource" .) "file")) }}
 {{- include "convertigo.redisPasswordEnv" . | trim | nindent 0 }}

@@ -81,9 +81,10 @@ defaults rather than saved user values. When an offline render cannot find those
 the supplied historical values/references and generates nothing. Use a server dry-run with the proper
 release namespace for a representative upgrade preview. A client-only preview is not proof of the
 live values. The legacy environment remains in its original form; improving that exposure is a
-separate, explicitly approved migration. The historical JAVA_OPTS entry is preserved as a whole because it can embed credentials. Other
-settings such as JXMX and plugin options still evolve normally. A separate approved change is needed
-to replace an existing JAVA_OPTS entry without changing its credential identity.
+separate, explicitly approved migration. JAVA_OPTS follows the values, but its credential options keep
+their running value, including when the values no longer give them; session store options follow the
+selected store ([JAVA_OPTS on upgrade](../stable/convertigo/README.md#java_opts-on-upgrade)). Other
+settings such as JXMX and plugin options still evolve normally.
 
 On upgrades and retained workspaces, workspace initialization preserves engine properties, existing
 symbol values and user-role records. With No Code Studio enabled, it adds the encrypted Baserow

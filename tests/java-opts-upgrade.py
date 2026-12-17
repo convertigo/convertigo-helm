@@ -332,7 +332,14 @@ with tempfile.TemporaryDirectory(prefix='helm-java-opts-') as tmp:
                  'convertigo.engine.admin.password']
         assert all(len(option(before, n)) == 1 for n in names)
         # Same values: the running JAVA_OPTS as is, although this chart composes its options in another order.
-        assert java_opts(render(legacy, True)) == before, 'Release of 8.4.7 changed without value changes'
+        # localWork, enabled by default since 8.5, adds its option: left out here, checked just after.
+        same = deep(legacy)
+        same['localWork'] = {'enabled': False}
+        assert java_opts(render(same, True)) == before, 'Release of 8.4.7 changed without value changes'
+        # localWork by default: its directory added, the other options the same, in the order of this chart.
+        upgraded = java_opts(render(legacy, True))
+        assert option(upgraded, 'convertigo.engine.local_work.directory') == ['/tmp/convertigo-work']
+        assert sorted(o for o in upgraded if not o.startswith('-Dconvertigo.engine.local_work.directory=')) == sorted(before)
         # Saved values without the passwords (chart defaults since then) and a changed option.
         minimal = {'publicAddr': 'fixture.invalid', 'redis': {'enabled': True},
                    'additionalJavaOpts': ['-Dconvertigo.engine.fixture.flag=two']}

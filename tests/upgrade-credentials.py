@@ -154,7 +154,9 @@ with tempfile.TemporaryDirectory(prefix='helm-upgrade-credentials-') as tmp:
             result=call(['helm','upgrade',NAME,str(CHART),'-n',NS,'--reuse-values',
                          '--dry-run=server','--disable-openapi-validation','-o','json'],env)
             rendered=json.loads(result)['manifest'];after=docs(rendered);b=byname(before);a=byname(after)
+            # localWork, enabled by default since 8.5, adds its option to JAVA_OPTS: left out, see java-opts-upgrade.py.
             ordinary=docs(json.loads(call(['helm','upgrade',NAME,str(CHART),'-n',NS,
+                '--reset-then-reuse-values','--set','localWork.enabled=false',
                 '--dry-run=server','--disable-openapi-validation','-o','json'],env))['manifest'])
             ordinary_byname=byname(ordinary)
             for key,obj in b.items():

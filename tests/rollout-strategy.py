@@ -89,6 +89,11 @@ with tempfile.TemporaryDirectory(prefix='rollout-strategy-') as tmp:
     with tarfile.open(fileobj=io.BytesIO(archive)) as t:
         t.extractall(tmp, filter='data')
     base = Path(tmp) / 'stable/convertigo'
+    # BASE at the version of this chart: the version labels and the default image tag follow it.
+    current = yaml.safe_load((CHART / 'Chart.yaml').read_text())
+    metadata = yaml.safe_load((base / 'Chart.yaml').read_text())
+    metadata.update(version=current['version'], appVersion=current['appVersion'])
+    (base / 'Chart.yaml').write_text(yaml.safe_dump(metadata, sort_keys=False))
     for case in [(), RWX]:
         new, old = deployments(*case), deployments(*case, chart=base)
         for d in list(new.values()) + list(old.values()):

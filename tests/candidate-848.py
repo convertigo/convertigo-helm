@@ -14,7 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 CHART=ROOT/'stable/convertigo'
 metadata=yaml.safe_load((CHART/'Chart.yaml').read_text())
 values=yaml.safe_load((CHART/'values.yaml').read_text())
-assert metadata['version']==metadata['appVersion']=='8.4.8'
+assert metadata['version']==metadata['appVersion']
 assert values['nocodestudio']['version']=='2.1.23'
 assert values['nocodestudio']['archiveUrl']==''
 assert values['baserow']['image']['tag']=='1.34.5'

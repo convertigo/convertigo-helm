@@ -160,7 +160,7 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
-            {{- include "convertigo.componentEnvironment" (list . "-convertigo" (include "convertigo.defaultEnvironment_convertigo" .) (list "JAVA_OPTS" "REDIS_PASSWORD" "REDIS_PASSWORD_FILE")) | nindent 12 }}
+            {{- include "convertigo.componentEnvironment" (list . "-convertigo" (include "convertigo.defaultEnvironment_convertigo" .) (list "REDIS_PASSWORD" "REDIS_PASSWORD_FILE")) | nindent 12 }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

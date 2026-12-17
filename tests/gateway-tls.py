@@ -81,6 +81,11 @@ with tempfile.TemporaryDirectory(prefix='gateway-tls-') as tmp:
     with tarfile.open(fileobj=io.BytesIO(archive)) as t:
         t.extractall(tmp, filter='data')
     base = Path(tmp) / 'stable/convertigo'
+    # BASE at the version of this chart: the version labels and the default image tag follow it.
+    current = yaml.safe_load((CHART / 'Chart.yaml').read_text())
+    metadata = yaml.safe_load((base / 'Chart.yaml').read_text())
+    metadata.update(version=current['version'], appVersion=current['appVersion'])
+    (base / 'Chart.yaml').write_text(yaml.safe_dump(metadata, sort_keys=False))
     files = sorted(p for d in ['providers', 'examples', 'tests/fixtures'] for p in (ROOT / d).rglob('*.yaml')
                    if 'values' in p.name or p.parent.name == 'fixtures')
     cases = [()] + [('-f', str(f)) for f in files] + [('--set', 'ingress.enabled=false'),
